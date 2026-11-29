@@ -337,6 +337,9 @@ function bill_void_action(string $id, string $side, string $act, string $reason 
 /** สร้างยอดชำระจากใบแจ้งหนี้ (ยอดเดียว) — มีแล้วและยังไม่ชำระ: ปรับรายการ/ยอด/กำหนดชำระตามใบแจ้งหนี้ คืน 1 = สร้าง/ปรับ, 0 = ไม่ได้ทำ */
 function bill_from_invoice(string $docId, array $d): int
 {
+    if (($d['inv_bill'] ?? '') !== '') {
+        return 0; // ใบแจ้งหนี้ที่สร้างจากยอดชำระอยู่แล้ว ไม่สร้างยอดซ้ำ
+    }
     $cid = (string) ($d['inv_cust'] ?? '');
     $amt = function_exists('sb_quote_calc') ? sb_quote_calc($d)['total'] : 0;
     if ($cid === '' || $amt <= 0 || !cust_get($cid)) {
@@ -458,6 +461,179 @@ function ct_party_sig(string $docId, array $doc): ?array
         return null;
     }
     return ['src' => $src, 'at' => (string) ($r['at'] ?? '')];
+}
+
+/* ================================================================ อีเมล (SMTP) + ใบแจ้งหนี้อัตโนมัติ + แจ้งเตือนผู้สมัคร
+ * ทำงานเมื่อผู้ให้บริการกดปุ่มที่หน้า "ยอดที่ต้องชำระ" เท่านั้น (ไม่ส่ง/ไม่สร้างเอง)
+ * md cfg/mail_smtp = {host, port, secure, user, pass, from, from_name}
+ * md cust_note r1=ผู้สมัคร r2=id = {at, title, msg, bill, doc, read} */
+
+const AUTO_DOC_NOTE = 'เอกสารฉบับนี้ออกโดยระบบอัตโนมัติ ขออภัยหากมีข้อผิดพลาด';
+
+function mail_cfg(): array
+{
+    return (json_decode((string) md_get('cfg', 'mail_smtp'), true) ?: []) + ['host' => '', 'port' => '587', 'secure' => 'tls', 'user' => '', 'pass' => '', 'from' => '', 'from_name' => (string) cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา')];
+}
+
+/** ส่งอีเมล HTML คืน '' = สำเร็จ หรือข้อความผิดพลาด */
+function mail_send(string $to, string $subject, string $html): string
+{
+    $c = mail_cfg();
+    if ($c['host'] === '' || $c['from'] === '') {
+        return 'ยังไม่ได้ตั้งค่าอีเมลส่งเอกสาร (รับชำระเงิน › ตั้งค่าอีเมลส่งเอกสาร)';
+    }
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        return 'อีเมลผู้รับไม่ถูกต้อง';
+    }
+    include_once VENDOR_DIR.'PHPMailer/class.phpmailer.php';
+    include_once VENDOR_DIR.'PHPMailer/class.smtp.php';
+    try {
+        $m = new \PHPMailer(true);
+        $m->isSMTP();
+        $m->CharSet = 'utf-8';
+        $m->Host = $c['host'];
+        $m->Port = (int) $c['port'] ?: 587;
+        $m->SMTPSecure = in_array($c['secure'], ['tls', 'ssl'], true) ? $c['secure'] : '';
+        $m->SMTPAutoTLS = $c['secure'] !== 'none';
+        $m->SMTPAuth = $c['user'] !== '';
+        $m->Username = $c['user'];
+        $m->Password = $c['pass'];
+        $m->Timeout = 20;
+        $m->setFrom($c['from'], $c['from_name']);
+        $m->addAddress($to);
+        $m->isHTML(true);
+        $m->Subject = $subject;
+        $m->Body = $html;
+        $m->AltBody = trim(html_entity_decode(strip_tags(preg_replace('#<(br|/p|/tr|/div|/h\d)[^>]*>#i', "\n", $html)), ENT_QUOTES, 'UTF-8'));
+        $m->send();
+        return '';
+    } catch (\Throwable $e) {
+        return 'ส่งอีเมลไม่สำเร็จ: '.trim(strip_tags($e->getMessage()));
+    }
+}
+
+/** หน้าตั้งค่าอีเมลส่งเอกสาร */
+function adm_mail_cfg(bool $post)
+{
+    $c = mail_cfg();
+    $msg = '';
+    if ($post) {
+        $n = [];
+        foreach (['host', 'port', 'secure', 'user', 'from', 'from_name'] as $k) {
+            $n[$k] = mb_substr(trim((string) ($_POST[$k] ?? '')), 0, 200);
+        }
+        $n['port'] = (string) max(1, min(65535, (int) $n['port'] ?: 587));
+        $n['secure'] = in_array($n['secure'], ['tls', 'ssl', 'none'], true) ? $n['secure'] : 'tls';
+        $pw = (string) ($_POST['pass'] ?? '');
+        $n['pass'] = !empty($_POST['pass_clear']) ? '' : ($pw !== '' ? $pw : $c['pass']);
+        if ($n['from'] !== '' && !filter_var($n['from'], FILTER_VALIDATE_EMAIL)) {
+            $msg = msg_box('อีเมลผู้ส่งไม่ถูกต้อง', false);
+        } else {
+            md_set('cfg', 'mail_smtp', '', '', json_encode($n, JSON_UNESCAPED_UNICODE));
+            $c = $n;
+            $msg = msg_box('บันทึกการตั้งค่าแล้ว');
+            $t = trim((string) ($_POST['test_to'] ?? ''));
+            if ($t !== '') {
+                $e = mail_send($t, 'ทดสอบการส่งอีเมลจากระบบสารสนเทศ '.cfg('school_name', ''), '<p>อีเมลทดสอบจากระบบสารสนเทศโรงเรียน ส่งเมื่อ '.h(date('d/m/Y H:i')).'</p><p>หากได้รับอีเมลนี้ แสดงว่าการตั้งค่าถูกต้อง</p>');
+                $msg .= $e === '' ? msg_box('ส่งอีเมลทดสอบไปที่ '.h($t).' แล้ว — ตรวจสอบกล่องจดหมาย (และโฟลเดอร์สแปม)') : msg_box(h($e), false);
+            }
+        }
+    }
+    $tip = fn($t) => '<div class="gray_12" style="font-size:11px;margin-top:2px">'.$t.'</div>';
+    $rows = [
+        ['เซิร์ฟเวอร์ SMTP', inp('host', $c['host'], 260, 'text', 'placeholder="smtp.gmail.com"').$tip('Gmail / Google Workspace: smtp.gmail.com พอร์ต 587 TLS — ใช้ "รหัสผ่านสำหรับแอป" (App Password) ของบัญชีนั้น ไม่ใช่รหัสผ่านปกติ'), true],
+        ['พอร์ต / การเข้ารหัส', inp('port', $c['port'], 70).' '.sel('secure', ['tls' => 'TLS (STARTTLS)', 'ssl' => 'SSL', 'none' => 'ไม่เข้ารหัส'], $c['secure'], 'style="width:160px"'), true],
+        ['ชื่อผู้ใช้ (อีเมล)', inp('user', $c['user'], 300, 'text', 'autocomplete="off"'), false],
+        ['รหัสผ่าน', '<input type="password" name="pass" value="" class="general radius" style="width:260px;height:25px" autocomplete="new-password" placeholder="'.($c['pass'] !== '' ? '•••••••• (บันทึกไว้แล้ว — เว้นว่าง = ใช้รหัสเดิม)' : '').'"/>'
+            .($c['pass'] !== '' ? ' <label style="font-size:12px"><input type="checkbox" name="pass_clear" value="1" style="width:auto;height:auto;vertical-align:-2px"/> ลบรหัสผ่านที่บันทึกไว้</label>' : ''), false],
+        ['อีเมลผู้ส่ง', inp('from', $c['from'], 300, 'text', 'placeholder="finance@school.ac.th"').$tip('ควรเป็นอีเมลเดียวกับชื่อผู้ใช้ (Gmail ไม่อนุญาตให้ส่งในนามอีเมลอื่น)'), true],
+        ['ชื่อผู้ส่ง', inp('from_name', $c['from_name'], 300), false],
+        ['ส่งอีเมลทดสอบไปที่', inp('test_to', '', 300, 'text', 'placeholder="เว้นว่าง = ไม่ส่งทดสอบ"').$tip('กรอกเพื่อส่งอีเมลทดสอบหลังบันทึก'), false],
+    ];
+    return ['ตั้งค่าอีเมลส่งเอกสาร / แจ้งเตือน', $msg.admin_form('ตั้งค่าอีเมลส่งเอกสาร (SMTP)', a_url('mail_cfg'), $rows, a_url('bill'))];
+}
+
+/** สร้างใบแจ้งหนี้ (งานสารบรรณ) จากยอดชำระ — มีแล้วไม่สร้างซ้ำ คืน [docId, ข้อผิดพลาด] */
+function bill_make_invoice(string $billId): array
+{
+    $b = bill_get($billId);
+    if (!$b) {
+        return ['', 'ไม่พบรายการ'];
+    }
+    if (($b['invoice'] ?? '') !== '' && function_exists('sb_doc') && sb_doc((string) $b['invoice'])) {
+        return [(string) $b['invoice'], ''];
+    }
+    $c = cust_get((string) ($b['cid'] ?? ''));
+    if (!$c) {
+        return ['', 'ไม่พบผู้สมัครของรายการนี้'];
+    }
+    $cfg = sb_cfg();
+    $by = (int) date('Y') + 543;
+    $num = sb_next_num('invoice', $by);
+    $fmt = (string) ($cfg['fmt_invoice'] ?? '{n}/{y}');
+    $tax = ($c['taxid'] ?? '') !== '' ? 'เลขประจำตัวผู้เสียภาษี/บัตรประชาชน '.$c['taxid'] : '';
+    $d = ['type' => 'invoice', 'no' => $fmt !== '' ? sb_format_no($fmt, $num, $by) : '', 'num' => $fmt !== '' ? $num : 0, 'date' => date('Y-m-d'), 'urgency' => '',
+        'title' => (string) $b['title'], 'to' => cust_label($c), 'q_cust' => trim(trim((string) ($c['address'] ?? ''))."\n".$tax), 'q_vendor' => sb_quote_school(), 'q_issuer' => 'school',
+        'q_items' => [[(string) $b['title'], '1', 'รายการ', (string) round((float) $b['amount'], 2)]], 'q_vat' => 'none', 'q_plans' => [],
+        'inv_cust' => (string) $b['cid'], 'inv_due' => (string) ($b['due'] ?? ''), 'inv_pay' => sb_invoice_pay_default(), 'inv_qr' => pay_cfg()['promptpay'] !== '' ? '1' : '',
+        'inv_bill' => $billId, 'body' => AUTO_DOC_NOTE, 'sign_name' => $cfg['sign_name'], 'sign_pos' => $cfg['sign_pos'], 'sign_pid' => person_id_by_name((string) $cfg['sign_name']), 'sign_hide' => '',
+        'by' => $by, 'created_by' => (int) (me()['id'] ?? 0), 'auto' => '1'];
+    $docId = (string) round(microtime(true) * 1000);
+    md_set('sb_doc', $docId, (string) $by, '', json_encode($d, JSON_UNESCAPED_UNICODE));
+    $b['invoice'] = $docId;
+    bill_put($billId, $b);
+    return [$docId, ''];
+}
+
+/** ลิงก์หน้าผู้สมัคร (เข้าระบบหน้าเดียวกับนักเรียน) */
+function cust_portal_url(string $q = ''): string
+{
+    $proto = (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https' || !empty($_SERVER['HTTPS'])) ? 'https' : 'http';
+    $host = preg_replace('/[^A-Za-z0-9.:\-]/', '', (string) ($_SERVER['HTTP_HOST'] ?? 'localhost'));
+    return $proto.'://'.$host.'/student/'.($q !== '' ? '?'.$q : '');
+}
+
+/** แจ้งเตือนผู้สมัคร: ในระบบ + อีเมล (สร้างใบแจ้งหนี้ให้ก่อนถ้ายังไม่มี) คืน [ส่งอีเมลสำเร็จ, ข้อความ] */
+function bill_notify(string $billId): array
+{
+    $b = bill_get($billId);
+    if (!$b || ($b['status'] ?? '') !== 'unpaid') {
+        return [false, 'แจ้งเตือนได้เฉพาะรายการที่รอชำระ'];
+    }
+    [$docId, $err] = bill_make_invoice($billId);
+    if ($err !== '') {
+        return [false, $err];
+    }
+    $b = bill_get($billId);
+    $c = cust_get((string) $b['cid']);
+    $doc = sb_doc($docId);
+    $school = (string) cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา');
+    $amt = money($b['amount']);
+    $due = ($b['due'] ?? '') !== '' ? th_date((string) $b['due'], ' ') : '';
+    $title = 'ใบแจ้งหนี้'.(($doc['no'] ?? '') !== '' ? ' เลขที่ '.$doc['no'] : '').': '.$b['title'];
+    $msg = 'ยอดชำระ '.$amt.' บาท'.($due !== '' ? ' กำหนดชำระภายใน '.$due : '');
+    // ในระบบ
+    $nid = new_id();
+    md_set('cust_note', (string) $b['cid'], $nid, '', json_encode(['at' => date('Y-m-d H:i:s'), 'title' => $title, 'msg' => $msg, 'bill' => $billId, 'doc' => $docId, 'read' => ''], JSON_UNESCAPED_UNICODE));
+    // อีเมล
+    $url = cust_portal_url();
+    $pay = trim((string) ($doc['inv_pay'] ?? ''));
+    $html = '<div style="font-family:Tahoma,Arial,sans-serif;font-size:15px;color:#222;max-width:600px;margin:0 auto;line-height:1.6">'
+        .'<div style="border-bottom:3px solid #1F618D;padding-bottom:8px;margin-bottom:14px"><b style="font-size:18px">'.h($school).'</b><br><span style="color:#555">ใบแจ้งหนี้'.(($doc['no'] ?? '') !== '' ? ' เลขที่ '.h((string) $doc['no']) : '').'</span></div>'
+        .'<p>เรียน '.h(cust_label($c)).'</p><p>'.h($school).' ขอแจ้งยอดค่าสินค้า/บริการที่ต้องชำระ ดังนี้</p>'
+        .'<table cellpadding="8" cellspacing="0" style="border-collapse:collapse;width:100%;border:1px solid #ccc"><tr style="background:#EAF2F8"><th align="left" style="border:1px solid #ccc">รายการ</th><th align="right" style="border:1px solid #ccc">จำนวนเงิน (บาท)</th></tr>'
+        .'<tr><td style="border:1px solid #ccc">'.h((string) $b['title']).'</td><td align="right" style="border:1px solid #ccc">'.$amt.'</td></tr>'
+        .'<tr><td align="right" style="border:1px solid #ccc"><b>รวมทั้งสิ้น</b></td><td align="right" style="border:1px solid #ccc"><b>'.$amt.'</b></td></tr></table>'
+        .($due !== '' ? '<p><b>กำหนดชำระภายใน '.h($due).'</b></p>' : '')
+        .($pay !== '' ? '<p><b>ช่องทางการชำระเงิน</b><br>'.nl2br(h($pay)).'</p>' : '')
+        .'<p style="margin:20px 0"><a href="'.h($url).'" style="background:#1E8449;color:#fff;padding:10px 18px;border-radius:5px;text-decoration:none;display:inline-block">เข้าสู่ระบบเพื่อดูใบแจ้งหนี้ / ชำระเงินด้วย QR</a></p>'
+        .'<p style="font-size:13px;color:#555">เข้าสู่ระบบด้วยอีเมลหรือเบอร์โทรที่ใช้สมัคร: '.h($url).'</p>'
+        .'<p style="color:#C00;font-weight:bold;font-size:14px">ก่อนโอนเงิน โปรดตรวจสอบชื่อผู้รับเงินในแอปธนาคารให้ตรงกับ “'.h(pay_payee()).'”</p>'
+        .'<hr style="border:0;border-top:1px solid #ddd;margin:18px 0"><p style="font-size:13px;color:#777">'.h(AUTO_DOC_NOTE).' หากพบข้อผิดพลาดกรุณาติดต่อ'.h($school).(sb_cfg()['tel'] !== '' ? ' โทร. '.h(sb_cfg()['tel']) : '').'</p></div>';
+    $e = mail_send((string) ($c['email'] ?? ''), $title.' — '.$school, $html);
+    $b['notified'] = array_slice(array_merge((array) ($b['notified'] ?? []), [[date('Y-m-d H:i:s'), $e === '' ? 'ok' : $e]]), -10);
+    bill_put($billId, $b);
+    return [$e === '', $e === '' ? 'ส่งการแจ้งเตือนในระบบ และอีเมลไปที่ '.$c['email'].' แล้ว' : 'แจ้งเตือนในระบบแล้ว แต่ '.$e];
 }
 
 /* ================================================================ สลิป / ใบเสร็จ */
@@ -878,6 +1054,17 @@ function adm_bill(bool $post)
         admin_done('bill');
     }
     $verr = '';
+    $bmsg = '';
+    if ($post && isset($_POST['bill_act'])) {
+        $bid = (string) ($_POST['id'] ?? '');
+        if ($_POST['bill_act'] === 'make') {
+            [$doc, $e] = bill_make_invoice($bid);
+            $bmsg = $e === '' ? msg_box('สร้างใบแจ้งหนี้แล้ว — <a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($doc))).'" target="_blank">ดู / พิมพ์</a> · <a href="'.h(a_url('sb_letter', '&func=Edit&id='.rawurlencode($doc))).'">แก้ไข</a>') : msg_box(h($e), false);
+        } elseif ($_POST['bill_act'] === 'notify') {
+            [$ok, $m] = bill_notify($bid);
+            $bmsg = msg_box(h($m), $ok);
+        }
+    }
     if ($post && isset($_POST['void_act'])) {
         $verr = bill_void_action((string) ($_POST['id'] ?? ''), 'school', (string) $_POST['void_act'], (string) ($_POST['reason'] ?? ''));
         if ($verr === '') {
@@ -904,15 +1091,37 @@ function adm_bill(bool $post)
             [(($b['status'] ?? '') === 'unpaid' ? edit_link(a_url('bill', '&func=Edit&id='.rawurlencode($id))).' <a href="'.h(a_url('bill', '&cancel='.rawurlencode($id))).'" style="color:#C0392B" onclick="return confirm(\'ยกเลิกยอดนี้?\')">ยกเลิก</a>' : '')
                 .(bill_deletable($b) ? ' '.del_link(a_url('bill', '&del='.rawurlencode($id))) : '')
                 .(($b['slip'] ?? '') !== '' ? '<a href="'.h(a_url('slip', '&func=View&id='.rawurlencode((string) $b['slip']))).'">สลิป/ใบเสร็จ</a>' : '')
-                .bill_void_cell($id, $b, $vform), ' align="center" style="white-space:nowrap"']], $i++);
+                .bill_void_cell($id, $b, $vform).bill_doc_cell($id, $b), ' align="center" style="white-space:nowrap"']], $i++);
     }
     $cOpts = ['' => '- ผู้สมัครทุกราย -'];
     foreach ($custs as $k => $c) {
         $cOpts[$k] = cust_label($c);
     }
     $filter = pick_form('bill', ['c' => ['ผู้สมัคร', $cOpts, $cf], 's' => ['สถานะ', ['' => '- ทุกสถานะ -'] + BILL_STATUS, $st]]);
-    return ['ยอดที่ต้องชำระ', ($verr !== '' ? msg_box(h($verr), false) : '').$filter.list_table('ยอดที่ต้องชำระของผู้สมัคร/ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ผู้สมัคร', 'รายการ', 'กำหนดชำระ', 'ยอดเงิน', 'สถานะ', ['', ' style="width:110px"']], $rows,
+    $mc = mail_cfg();
+    $mailNote = $mc['host'] === '' ? '<div style="width:983px;margin:0 auto 8px;text-align:left;font-size:12px;color:#B9770E">ยังไม่ได้ตั้งค่าอีเมล — ปุ่ม "ส่งแจ้งเตือน" จะแจ้งเตือนในหน้าผู้สมัครได้ แต่ยังส่งอีเมลไม่ได้ <a href="'.h(a_url('mail_cfg')).'">ตั้งค่าอีเมลส่งเอกสาร</a></div>' : '';
+    return ['ยอดที่ต้องชำระ', $bmsg.$mailNote.($verr !== '' ? msg_box(h($verr), false) : '').$filter.list_table('ยอดที่ต้องชำระของผู้สมัคร/ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ผู้สมัคร', 'รายการ', 'กำหนดชำระ', 'ยอดเงิน', 'สถานะ', ['', ' style="width:110px"']], $rows,
         $i.' รายการ รวม '.money($sum).' บาท', btn('กำหนดยอดที่ต้องชำระ', a_url('bill', '&func=Edit'), 'add')), head_btn('เพิ่ม', a_url('bill', '&func=Edit'), 'add')];
+}
+
+/** ปุ่มสร้างใบแจ้งหนี้อัตโนมัติ / ส่งแจ้งเตือนผู้สมัคร (หน้าแอดมิน) */
+function bill_doc_cell(string $id, array $b): string
+{
+    $f = fn(string $act, string $label, string $col, string $ask = '') => '<form method="post" action="'.h(a_url('bill')).'" style="display:inline;margin:0"'.($ask !== '' ? ' onsubmit="return confirm('.h(json_encode($ask, JSON_UNESCAPED_UNICODE)).')"' : '').'>'
+        .'<input type="hidden" name="id" value="'.h($id).'"/><input type="hidden" name="bill_act" value="'.$act.'"/><button type="submit" style="font-size:11px;padding:1px 6px;margin:2px 1px;cursor:pointer;color:'.$col.'">'.h($label).'</button></form>';
+    $doc = (string) ($b['invoice'] ?? '');
+    $has = $doc !== '' && function_exists('sb_doc') && sb_doc($doc);
+    $o = '<div style="margin-top:3px">'.($has ? '<a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($doc))).'" target="_blank" style="font-size:11px">ใบแจ้งหนี้</a>' : '');
+    if (($b['status'] ?? '') === 'unpaid') {
+        $o .= ($has ? '' : $f('make', 'สร้างเอกสารอัตโนมัติ', '#1F618D'))
+            .$f('notify', 'ส่งแจ้งเตือน', '#1E8449', 'ส่งการแจ้งเตือนและอีเมลใบแจ้งหนี้ไปยังผู้สมัคร?'.($has ? '' : ' (ระบบจะสร้างใบแจ้งหนี้ให้ก่อน)'));
+    }
+    $n = (array) ($b['notified'] ?? []);
+    if ($n) {
+        [$at, $r] = $n[count($n) - 1];
+        $o .= '<div style="font-size:10px;color:'.($r === 'ok' ? '#1E8449' : '#C0392B').';white-space:normal">แจ้งเตือนล่าสุด '.h(substr((string) $at, 0, 16)).($r === 'ok' ? ' (อีเมลแล้ว)' : ' (อีเมลไม่สำเร็จ)').'</div>';
+    }
+    return $o.'</div>';
 }
 
 /** ช่องจัดการการยกเลิกยอดที่ชำระแล้ว (หน้าแอดมิน) */

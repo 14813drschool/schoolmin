@@ -243,6 +243,20 @@ function cu_portal(array $C, string $p): void
                 .'<script>(function(){function z(){var w=window.innerWidth;document.documentElement.style.zoom=w<820?(w/820).toFixed(3):"";}z();window.addEventListener("resize",z);})();</script>'
             : '<button onclick="window.print()">🖨 พิมพ์ / บันทึกเป็น PDF</button><a href="?p=contracts">กลับ</a>');
     }
+    if ($p === 'invoice') {
+        $d = function_exists('sb_doc') ? sb_doc($id) : [];
+        if (($d['type'] ?? '') !== 'invoice' || (string) ($d['inv_cust'] ?? '') !== $cid) {
+            exit('ไม่พบใบแจ้งหนี้');
+        }
+        foreach (md_rows('cust_note', $cid) as $r) { // เปิดดูแล้ว = อ่านแล้ว
+            $n = json_decode((string) $r['value'], true) ?: [];
+            if (($n['doc'] ?? '') === $id && ($n['read'] ?? '') === '') {
+                $n['read'] = date('Y-m-d H:i:s');
+                md_set('cust_note', $cid, (string) $r['r2'], '', json_encode($n, JSON_UNESCAPED_UNICODE));
+            }
+        }
+        sb_print_out($id, $d, '<button onclick="window.print()">🖨 พิมพ์ / บันทึกเป็น PDF</button><a href="?p=bills">กลับ</a>');
+    }
     if ($p === 'sign') {
         $all = cu_contracts($cid);
         if (!isset($all[$id])) {
@@ -282,7 +296,8 @@ function cu_portal(array $C, string $p): void
         }
         $last = ($b['status'] ?? '') === 'unpaid' ? cu_last_slip($owner, $b['id']) : null;
         $rej = $last && ($last['status'] ?? '') === 'rejected' ? '<br><span class="c-bad" style="font-size:13px">สลิปล่าสุดไม่ผ่าน: '.h((string) ($last['reason'] ?? '')).' — กรุณาชำระ/แนบสลิปใหม่</span>' : '';
-        return '<tr><td>'.h((string) $b['title']).$rej.$vnote.'</td><td class="c">'.(($b['due'] ?? '') !== '' ? th_date((string) $b['due'], ' ') : '-').'</td><td class="r">'.money($b['amount']).'</td><td class="c">'.cu_badge((string) $b['status'], BILL_STATUS).'</td><td class="c">'.$act.'</td></tr>';
+        $inv = ($b['invoice'] ?? '') !== '' ? '<br><a href="?p=invoice&id='.rawurlencode((string) $b['invoice']).'" target="_blank" style="font-size:13px"><i class="fa fa-file-text-o"></i> ใบแจ้งหนี้</a>' : '';
+        return '<tr><td>'.h((string) $b['title']).$inv.$rej.$vnote.'</td><td class="c">'.(($b['due'] ?? '') !== '' ? th_date((string) $b['due'], ' ') : '-').'</td><td class="r">'.money($b['amount']).'</td><td class="c">'.cu_badge((string) $b['status'], BILL_STATUS).'</td><td class="c">'.$act.'</td></tr>';
     };
     $billTable = fn(array $list) => $list ? '<div class="tbw"><table class="tb st"><tr><th>รายการ</th><th>กำหนดชำระ</th><th>ยอดเงิน (บาท)</th><th>สถานะ</th><th></th></tr>'.implode('', array_map($billRow, $list)).'</table></div>' : '<div class="empty">ไม่มีรายการ</div>';
 
@@ -400,12 +415,43 @@ function cu_portal(array $C, string $p): void
             default => null,
         };
     }
+    $notes = [];
+    foreach (md_rows('cust_note', $cid) as $r) {
+        $n = json_decode((string) $r['value'], true) ?: [];
+        $n['_id'] = (string) $r['r2'];
+        $notes[] = $n;
+    }
+    usort($notes, fn($a, $b) => strcmp((string) ($b['at'] ?? ''), (string) ($a['at'] ?? '')));
+    if ($post && isset($_POST['note_read'])) {
+        foreach ($notes as $n) {
+            if (($n['read'] ?? '') === '') {
+                $n['read'] = date('Y-m-d H:i:s');
+                $nid = $n['_id'];
+                unset($n['_id']);
+                md_set('cust_note', $cid, $nid, '', json_encode($n, JSON_UNESCAPED_UNICODE));
+            }
+        }
+        redirect('?p=home');
+    }
+    $unread = count(array_filter($notes, fn($n) => ($n['read'] ?? '') === ''));
+    $nl = '';
+    foreach (array_slice($notes, 0, 8) as $n) {
+        $new = ($n['read'] ?? '') === '';
+        $nl .= '<div style="padding:10px 12px;border-left:4px solid '.($new ? '#C0392B' : '#ccc').';background:'.($new ? '#fff8f6' : '#fafafa').';margin-bottom:8px;border-radius:3px">'
+            .($new ? '<span class="st-badge" style="background:#C0392B;font-size:11px">ใหม่</span> ' : '').'<b>'.h((string) ($n['title'] ?? '')).'</b><br>'.h((string) ($n['msg'] ?? ''))
+            .' <span class="mut" style="font-size:12px">· '.h(substr((string) ($n['at'] ?? ''), 0, 16)).'</span>'
+            .(($n['doc'] ?? '') !== '' ? '<br><a class="btn sm info" style="margin-top:6px" href="?p=invoice&id='.rawurlencode((string) $n['doc']).'" target="_blank"><i class="fa fa-file-text-o"></i> ดูใบแจ้งหนี้</a>' : '')
+            .(($n['bill'] ?? '') !== '' && (($bills[$n['bill']]['status'] ?? '') === 'unpaid') ? ' <a class="btn sm ok" style="margin-top:6px" href="?p=pay&id='.rawurlencode((string) $n['bill']).'" data-full="1"><i class="fa fa-qrcode"></i> ชำระเงิน</a>' : '').'</div>';
+    }
+    $noteCard = $notes ? st_card('การแจ้งเตือน'.($unread ? ' ('.$unread.' ใหม่)' : ''), 'fa-bell', $nl
+        .'<div class="mut" style="font-size:12px">'.h(AUTO_DOC_NOTE).'</div>'
+        .($unread ? '<form method="post" action="?p=home" style="margin-top:6px"><input type="hidden" name="note_read" value="1"><button class="btn sm lt" type="submit">ทำเครื่องหมายว่าอ่านแล้ว</button></form>' : '')) : '';
     $open = array_filter($bills, fn($b) => in_array($b['status'] ?? '', ['unpaid', 'pending'], true) || (($b['status'] ?? '') === 'paid' && ($b['void']['by'] ?? '') === 'school'));
     cu_doc('home', 'ภาพรวม', $flash.'<div class="card"><h4 class="ttl"><i class="fa fa-user"></i>สวัสดี '.h(cust_label($C)).'</h4><div class="sum3">'
         .'<div><span class="mut">ยอดค้างชำระ</span><b class="c-bad">'.money($due).'</b>บาท</div><div><span class="mut">รอตรวจสอบสลิป</span><b style="color:#1F618D">'.money($pend).'</b>บาท</div><div><span class="mut">ชำระแล้ว</span><b class="c-ok">'.money($paid).'</b>บาท</div></div>'
         .'<div class="mut" style="font-size:14px">สัญญา '.count(cu_contracts($cid)).' ฉบับ — <a href="?p=contracts">ดูสัญญา</a></div>'
         .(($un = count(array_filter(cu_contracts($cid), fn($d, $k) => ct_sign_state((string) $k, $d)[0] !== 'signed', ARRAY_FILTER_USE_BOTH))) ? '<div class="msg wa" style="margin:10px 0 0"><i class="fa fa-pencil"></i> มีสัญญารอท่านลงนาม '.$un.' ฉบับ — <a href="?p=contracts" data-full="1"><b>อ่านและลงนาม</b></a></div>' : '').'</div>'
-        .st_card('รายการที่ต้องดำเนินการ', 'fa-money', $billTable($open)));
+        .$noteCard.st_card('รายการที่ต้องดำเนินการ', 'fa-money', $billTable($open)));
 }
 
 /** กล่องชำระเงิน: QR ตามยอด + คำเตือนชื่อผู้รับเงิน + ฟอร์มแนบสลิป (ใช้ทั้งผู้สมัครและนักเรียน) */

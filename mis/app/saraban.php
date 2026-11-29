@@ -285,7 +285,7 @@ function adm_sb_letter(bool $post)
         $sbadge = '';
         $urg = (string) ($d['urgency'] ?? '');
         $pr = '<a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($id))).'" target="_blank" class="icontooltip" title="พิมพ์ / ดูตัวอย่าง"><img src="../icon_tools/vec_print_dark.png" height="17"/></a>';
-        if (($d['type'] ?? '') === 'invoice' && ($d['inv_cust'] ?? '') !== '' && sb_quote_calc($d)['total'] > 0) {
+        if (($d['type'] ?? '') === 'invoice' && ($d['inv_cust'] ?? '') !== '' && ($d['inv_bill'] ?? '') === '' && sb_quote_calc($d)['total'] > 0) {
             $pr .= ' <a href="'.h(a_url('sb_letter', '&seed='.rawurlencode($id))).'" title="สร้างยอดให้ลูกค้าชำระออนไลน์ตามใบแจ้งหนี้นี้" style="font-size:11px;white-space:nowrap" onclick="return confirm(\'สร้างยอดชำระออนไลน์ตามใบแจ้งหนี้นี้ให้ลูกค้า? (สร้างแล้วจะไม่สร้างซ้ำ)\')">สร้างยอดชำระ</a>';
         }
         if (($d['type'] ?? '') === 'contract' && ($d['ct_cust'] ?? '') !== '' && function_exists('ct_sign_state')) {
@@ -620,6 +620,9 @@ function sb_save()
     }
     $d['by'] = $by;
     $d['created_by'] = (int) ($old['created_by'] ?? (me()['id'] ?? 0));
+    if (($old['inv_bill'] ?? '') !== '') {
+        $d['inv_bill'] = $old['inv_bill']; // ใบแจ้งหนี้ที่สร้างจากยอดชำระ
+    }
     if ($id === '') {
         $id = (string) round(microtime(true) * 1000);
     } elseif ((int) ($old['by'] ?? $by) !== $by) {

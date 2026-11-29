@@ -1080,8 +1080,18 @@ function adm_bill(bool $post)
     $rows = '';
     $i = 0;
     $sum = 0.0;
+    $need = in_array($_GET['need'] ?? '', ['doc', 'mail'], true) ? (string) $_GET['need'] : '';
+    $cntDoc = $cntMail = 0;
+    foreach (bill_all($cf !== '' ? $cf : null) as $b) {
+        $nd = bill_needs($b);
+        $cntDoc += $nd['doc'] ? 1 : 0;
+        $cntMail += $nd['mail'] ? 1 : 0;
+    }
     foreach (bill_all($cf !== '' ? $cf : null) as $id => $b) {
         if ($st !== '' && ($b['status'] ?? '') !== $st) {
+            continue;
+        }
+        if ($need !== '' && !bill_needs($b)[$need]) {
             continue;
         }
         $sum += (float) $b['amount'];
@@ -1098,10 +1108,32 @@ function adm_bill(bool $post)
         $cOpts[$k] = cust_label($c);
     }
     $filter = pick_form('bill', ['c' => ['ผู้สมัคร', $cOpts, $cf], 's' => ['สถานะ', ['' => '- ทุกสถานะ -'] + BILL_STATUS, $st]]);
+    $q = ($cf !== '' ? '&c='.rawurlencode($cf) : '');
+    $banner = ($cntDoc || $cntMail)
+        ? '<div style="width:983px;box-sizing:border-box;margin:0 auto 10px;text-align:left;padding:10px 14px;border:1px solid #E6B0AA;border-left:5px solid #C0392B;background:#FDEDEC;border-radius:4px;font-size:14px">'
+            .'<b style="color:#922B21"><i class="fa fa-exclamation-triangle"></i> รายการรอชำระที่ยังไม่ได้ดำเนินการ</b><br>'
+            .($cntDoc ? '<a href="'.h(a_url('bill', $q.'&need=doc')).'" style="color:#C0392B;margin-right:18px">ยังไม่สร้างเอกสาร (ใบแจ้งหนี้) <b>'.$cntDoc.'</b> รายการ</a>' : '')
+            .($cntMail ? '<a href="'.h(a_url('bill', $q.'&need=mail')).'" style="color:#B9770E;margin-right:18px">ยังไม่ส่งอีเมลแจ้งผู้สมัคร <b>'.$cntMail.'</b> รายการ</a>' : '')
+            .($need !== '' ? '<a href="'.h(a_url('bill', $q)).'" style="font-size:12px">แสดงทั้งหมด</a>' : '').'</div>'
+        : '<div style="width:983px;box-sizing:border-box;margin:0 auto 10px;text-align:left;padding:8px 14px;border-left:5px solid #1E8449;background:#EAFAF1;border-radius:4px;font-size:13px;color:#1E8449"><i class="fa fa-check-circle"></i> รายการรอชำระทุกรายการสร้างเอกสารและส่งอีเมลแจ้งผู้สมัครแล้ว</div>';
     $mc = mail_cfg();
     $mailNote = $mc['host'] === '' ? '<div style="width:983px;margin:0 auto 8px;text-align:left;font-size:12px;color:#B9770E">ยังไม่ได้ตั้งค่าอีเมล — ปุ่ม "ส่งแจ้งเตือน" จะแจ้งเตือนในหน้าผู้สมัครได้ แต่ยังส่งอีเมลไม่ได้ <a href="'.h(a_url('mail_cfg')).'">ตั้งค่าอีเมลส่งเอกสาร</a></div>' : '';
-    return ['ยอดที่ต้องชำระ', $bmsg.$mailNote.($verr !== '' ? msg_box(h($verr), false) : '').$filter.list_table('ยอดที่ต้องชำระของผู้สมัคร/ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ผู้สมัคร', 'รายการ', 'กำหนดชำระ', 'ยอดเงิน', 'สถานะ', ['', ' style="width:110px"']], $rows,
+    return ['ยอดที่ต้องชำระ', $bmsg.$banner.$mailNote.($verr !== '' ? msg_box(h($verr), false) : '').$filter.list_table('ยอดที่ต้องชำระของผู้สมัคร/ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ผู้สมัคร', 'รายการ', 'กำหนดชำระ', 'ยอดเงิน', 'สถานะ', ['', ' style="width:110px"']], $rows,
         $i.' รายการ รวม '.money($sum).' บาท', btn('กำหนดยอดที่ต้องชำระ', a_url('bill', '&func=Edit'), 'add')), head_btn('เพิ่ม', a_url('bill', '&func=Edit'), 'add')];
+}
+
+/** สิ่งที่ยังไม่ได้ทำของยอดรอชำระ: ['doc' => ยังไม่สร้างเอกสาร, 'mail' => ยังไม่ส่งอีเมล (หรือส่งไม่สำเร็จ)] */
+function bill_needs(array $b): array
+{
+    if (($b['status'] ?? '') !== 'unpaid') {
+        return ['doc' => false, 'mail' => false];
+    }
+    $doc = (string) ($b['invoice'] ?? '');
+    $sent = false;
+    foreach ((array) ($b['notified'] ?? []) as $n) {
+        $sent = $sent || (($n[1] ?? '') === 'ok');
+    }
+    return ['doc' => $doc === '' || !(function_exists('sb_doc') && sb_doc($doc)), 'mail' => !$sent];
 }
 
 /** ปุ่มสร้างใบแจ้งหนี้อัตโนมัติ / ส่งแจ้งเตือนผู้สมัคร (หน้าแอดมิน) */
@@ -1111,7 +1143,10 @@ function bill_doc_cell(string $id, array $b): string
         .'<input type="hidden" name="id" value="'.h($id).'"/><input type="hidden" name="bill_act" value="'.$act.'"/><button type="submit" style="font-size:11px;padding:1px 6px;margin:2px 1px;cursor:pointer;color:'.$col.'">'.h($label).'</button></form>';
     $doc = (string) ($b['invoice'] ?? '');
     $has = $doc !== '' && function_exists('sb_doc') && sb_doc($doc);
-    $o = '<div style="margin-top:3px">'.($has ? '<a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($doc))).'" target="_blank" style="font-size:11px">ใบแจ้งหนี้</a>' : '');
+    $nd = bill_needs($b);
+    $warn = ($nd['doc'] ? '<span style="display:inline-block;background:#C0392B;color:#fff;border-radius:8px;padding:0 6px;font-size:10px;margin:1px">ยังไม่สร้างเอกสาร</span>' : '')
+        .($nd['mail'] ? '<span style="display:inline-block;background:#B9770E;color:#fff;border-radius:8px;padding:0 6px;font-size:10px;margin:1px">ยังไม่ส่งอีเมล</span>' : '');
+    $o = ($warn !== '' ? '<div>'.$warn.'</div>' : '').'<div style="margin-top:3px">'.($has ? '<a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($doc))).'" target="_blank" style="font-size:11px">ใบแจ้งหนี้</a>' : '');
     if (($b['status'] ?? '') === 'unpaid') {
         $o .= ($has ? '' : $f('make', 'สร้างเอกสารอัตโนมัติ', '#1F618D'))
             .$f('notify', 'ส่งแจ้งเตือน', '#1E8449', 'ส่งการแจ้งเตือนและอีเมลใบแจ้งหนี้ไปยังผู้สมัคร?'.($has ? '' : ' (ระบบจะสร้างใบแจ้งหนี้ให้ก่อน)'));

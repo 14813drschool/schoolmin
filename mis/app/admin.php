@@ -375,7 +375,23 @@ function admin_home(): string
     $js = '<script>function homeBox(m){var b=document.querySelectorAll(".adm-box"),t=document.querySelectorAll(".adm-tile");for(var i=0;i<b.length;i++){b[i].style.display=b[i].id==="hb_"+m?"block":"none";}'
         .'for(var j=0;j<t.length;j++){t[j].classList.toggle("on",t[j].id==="ht_"+m);}try{sessionStorage.setItem("misHome",m);}catch(e){}if(m){window.scrollTo(0,0);}}'
         .'(function(){var m="'.preg_replace('/[^a-z]/', '', (string) ($_GET['home'] ?? '')).'";if(!m){try{m=sessionStorage.getItem("misHome")||"";}catch(e){}}if(m&&document.getElementById("hb_"+m)){homeBox(m);}})();</script>';
-    return '<div style="padding-top:5px">'.$boxes.$news.'<div class="adm-tiles">'.$tiles.'</div></div>'.$js;
+    // เตือนยอดรอชำระของผู้สมัครที่ยังไม่ได้สร้างเอกสาร / ยังไม่ได้ส่งอีเมล (ผู้มีสิทธิ์โมดูลรับชำระเงิน)
+    $warn = '';
+    if (in_array('finance', $mine, true) && function_exists('bill_needs')) {
+        $nd = $nm = 0;
+        foreach (bill_all() as $b) {
+            $x = bill_needs($b);
+            $nd += $x['doc'] ? 1 : 0;
+            $nm += $x['mail'] ? 1 : 0;
+        }
+        if ($nd || $nm) {
+            $warn = '<div style="margin:0 0 10px;text-align:left;padding:10px 14px;border:1px solid #E6B0AA;border-left:5px solid #C0392B;background:#FDEDEC;border-radius:4px;font-size:14px">'
+                .'<b style="color:#922B21"><i class="fa fa-exclamation-triangle"></i> ยอดรอชำระของผู้สมัคร (รับชำระเงิน)</b> &nbsp; '
+                .($nd ? '<a href="'.h(a_url('bill', '&need=doc')).'" style="color:#C0392B;margin-right:16px">ยังไม่สร้างเอกสาร <b>'.$nd.'</b> รายการ</a>' : '')
+                .($nm ? '<a href="'.h(a_url('bill', '&need=mail')).'" style="color:#B9770E">ยังไม่ส่งอีเมล <b>'.$nm.'</b> รายการ</a>' : '').'</div>';
+        }
+    }
+    return '<div style="padding-top:5px">'.$boxes.$warn.$news.'<div class="adm-tiles">'.$tiles.'</div></div>'.$js;
 }
 
 function admin_news_box(): string

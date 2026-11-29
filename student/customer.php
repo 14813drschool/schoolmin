@@ -218,7 +218,7 @@ function cu_portal(array $C, string $p): void
     $owner = 'c'.$cid;
     $id = (string) ($_GET['id'] ?? '');
     $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
-    $okMsg = ['sent' => 'ส่งสลิปเรียบร้อยแล้ว ฝ่ายการเงินจะตรวจสอบและออกใบเสร็จให้', 'pw' => 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว', 'sig' => 'บันทึกลายเซ็นเรียบร้อยแล้ว', 'sigdel' => 'ลบลายเซ็นแล้ว'][(string) ($_GET['msg'] ?? '')] ?? '';
+    $okMsg = ['sent' => 'ส่งสลิปเรียบร้อยแล้ว ฝ่ายการเงินจะตรวจสอบและออกใบเสร็จให้', 'pw' => 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว', 'sig' => 'บันทึกลายเซ็นเรียบร้อยแล้ว', 'sigdel' => 'ลบลายเซ็นแล้ว', 'void' => 'บันทึกเรียบร้อยแล้ว'][(string) ($_GET['msg'] ?? '')] ?? '';
     $flash = $okMsg !== '' ? '<div class="msg ok"><i class="fa fa-check-circle"></i> '.h($okMsg).'</div>' : '';
 
     // ไฟล์/เอกสารของตนเองเท่านั้น
@@ -258,18 +258,45 @@ function cu_portal(array $C, string $p): void
         $act = match ($b['status'] ?? '') {
             'unpaid' => '<a class="btn sm ok" href="?p=pay&id='.rawurlencode($b['id']).'" data-full="1"><i class="fa fa-qrcode"></i> ชำระเงิน</a>',
             'pending' => '<span class="mut">รอฝ่ายการเงินตรวจสอบ</span>',
-            'paid' => ($b['slip'] ?? '') !== '' ? '<a class="btn sm info" href="?p=rc&id='.rawurlencode((string) $b['slip']).'" target="_blank"><i class="fa fa-print"></i> ใบเสร็จ</a>' : '-',
+            'paid', 'void' => ($b['slip'] ?? '') !== '' ? '<a class="btn sm info" href="?p=rc&id='.rawurlencode((string) $b['slip']).'" target="_blank"><i class="fa fa-print"></i> ใบเสร็จ</a>' : '-',
             default => '-',
         };
+        // ยกเลิกรายการที่ชำระแล้ว: ต้องยืนยันทั้งสองฝ่าย
+        $vf = fn(string $a, string $label, string $cls, string $ask) => '<form method="post" action="?p=bills" style="display:inline-block;margin:4px 0 0" onsubmit="'.h($ask).'"><input type="hidden" name="id" value="'.h($b['id']).'"><input type="hidden" name="void_act" value="'.h($a).'"><input type="hidden" name="reason" value="">'
+            .'<button class="btn sm '.$cls.'" type="submit">'.h($label).'</button></form>';
+        $req = (array) ($b['void'] ?? []);
+        $vnote = '';
+        if (($b['status'] ?? '') === 'paid') {
+            if (!$req) {
+                $act .= ' '.$vf('request', 'ขอยกเลิกรายการ', 'lt', "var r=prompt('เหตุผลที่ขอยกเลิกรายการที่ชำระแล้ว (โรงเรียนต้องยืนยันก่อนจึงจะยกเลิก)');if(!r)return false;this.elements.reason.value=r;return true;");
+            } elseif (($req['by'] ?? '') === 'cust') {
+                $vnote = '<br><span style="font-size:13px;color:#B9770E">ท่านขอยกเลิกรายการนี้แล้ว รอโรงเรียนยืนยัน — “'.h((string) $req['reason']).'”</span>';
+                $act .= ' '.$vf('withdraw', 'ถอนคำขอ', 'lt', "return confirm('ถอนคำขอยกเลิก?');");
+            } else {
+                $vnote = '<br><span style="font-size:13px;color:#C0392B"><b>โรงเรียนขอยกเลิกรายการนี้</b> — “'.h((string) $req['reason']).'”</span>';
+                $act .= '<br>'.$vf('confirm', 'ยืนยันยกเลิก', 'bad', "return confirm('ยืนยันยกเลิกรายการที่ชำระแล้วนี้?');").' '
+                    .$vf('reject', 'ไม่ยืนยัน', 'lt', "var r=prompt('เหตุผลที่ไม่ยืนยัน (ไม่บังคับ)','');if(r===null)return false;this.elements.reason.value=r;return true;");
+            }
+        } elseif (($b['status'] ?? '') === 'void') {
+            $vnote = '<br><span style="font-size:13px;color:#7B241C">ยกเลิกเมื่อ '.h(th_date(substr((string) ($b['void']['ok_at'] ?? ''), 0, 10), ' ')).' — “'.h((string) ($b['void']['reason'] ?? '')).'”</span>';
+        }
         $last = ($b['status'] ?? '') === 'unpaid' ? cu_last_slip($owner, $b['id']) : null;
         $rej = $last && ($last['status'] ?? '') === 'rejected' ? '<br><span class="c-bad" style="font-size:13px">สลิปล่าสุดไม่ผ่าน: '.h((string) ($last['reason'] ?? '')).' — กรุณาชำระ/แนบสลิปใหม่</span>' : '';
-        return '<tr><td>'.h((string) $b['title']).$rej.'</td><td class="c">'.(($b['due'] ?? '') !== '' ? th_date((string) $b['due'], ' ') : '-').'</td><td class="r">'.money($b['amount']).'</td><td class="c">'.cu_badge((string) $b['status'], BILL_STATUS).'</td><td class="c">'.$act.'</td></tr>';
+        return '<tr><td>'.h((string) $b['title']).$rej.$vnote.'</td><td class="c">'.(($b['due'] ?? '') !== '' ? th_date((string) $b['due'], ' ') : '-').'</td><td class="r">'.money($b['amount']).'</td><td class="c">'.cu_badge((string) $b['status'], BILL_STATUS).'</td><td class="c">'.$act.'</td></tr>';
     };
     $billTable = fn(array $list) => $list ? '<div class="tbw"><table class="tb st"><tr><th>รายการ</th><th>กำหนดชำระ</th><th>ยอดเงิน (บาท)</th><th>สถานะ</th><th></th></tr>'.implode('', array_map($billRow, $list)).'</table></div>' : '<div class="empty">ไม่มีรายการ</div>';
 
     switch ($p) {
         case 'bills':
-            cu_doc('bills', 'ยอดที่ต้องชำระ', $flash.st_card('ยอดที่ต้องชำระ', 'fa-money', $billTable($bills)));
+            $verr = '';
+            if ($post && isset($_POST['void_act'])) {
+                $vid = (string) ($_POST['id'] ?? '');
+                $verr = isset($bills[$vid]) ? bill_void_action($vid, 'cust', (string) $_POST['void_act'], (string) ($_POST['reason'] ?? '')) : 'ไม่พบรายการ';
+                if ($verr === '') {
+                    redirect('?p=bills&msg=void');
+                }
+            }
+            cu_doc('bills', 'ยอดที่ต้องชำระ', $flash.($verr !== '' ? '<div class="msg no">'.h($verr).'</div>' : '').st_card('ยอดที่ต้องชำระ', 'fa-money', $billTable($bills)));
             return;
         case 'pay':
             $b = $bills[$id] ?? null;
@@ -373,7 +400,7 @@ function cu_portal(array $C, string $p): void
             default => null,
         };
     }
-    $open = array_filter($bills, fn($b) => in_array($b['status'] ?? '', ['unpaid', 'pending'], true));
+    $open = array_filter($bills, fn($b) => in_array($b['status'] ?? '', ['unpaid', 'pending'], true) || (($b['status'] ?? '') === 'paid' && ($b['void']['by'] ?? '') === 'school'));
     cu_doc('home', 'ภาพรวม', $flash.'<div class="card"><h4 class="ttl"><i class="fa fa-user"></i>สวัสดี '.h(cust_label($C)).'</h4><div class="sum3">'
         .'<div><span class="mut">ยอดค้างชำระ</span><b class="c-bad">'.money($due).'</b>บาท</div><div><span class="mut">รอตรวจสอบสลิป</span><b style="color:#1F618D">'.money($pend).'</b>บาท</div><div><span class="mut">ชำระแล้ว</span><b class="c-ok">'.money($paid).'</b>บาท</div></div>'
         .'<div class="mut" style="font-size:14px">สัญญา '.count(cu_contracts($cid)).' ฉบับ — <a href="?p=contracts">ดูสัญญา</a></div>'

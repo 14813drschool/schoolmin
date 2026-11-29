@@ -12,7 +12,7 @@ defined('MIS') or exit;
 
 /** ประเภทพร้อมเพย์ => [ชื่อ, จำนวนหลัก] */
 const PP_TYPES = ['phone' => ['เบอร์โทรศัพท์มือถือ', 10], 'citizen' => ['เลขประจำตัวประชาชน', 13], 'tax' => ['เลขประจำตัวผู้เสียภาษี (นิติบุคคล/หน่วยงาน)', 13], 'ewallet' => ['เลข e-Wallet ID', 15]];
-const BILL_STATUS = ['unpaid' => 'รอชำระ', 'pending' => 'รอตรวจสอบสลิป', 'paid' => 'ชำระแล้ว', 'cancel' => 'ยกเลิก'];
+const BILL_STATUS = ['unpaid' => 'รอชำระ', 'pending' => 'รอตรวจสอบสลิป', 'paid' => 'ชำระแล้ว', 'cancel' => 'ยกเลิก', 'void' => 'ยกเลิก (ยืนยันทั้งสองฝ่าย)'];
 const SLIP_STATUS = ['pending' => 'รอตรวจสอบ', 'approved' => 'อนุมัติแล้ว', 'rejected' => 'ไม่ผ่านการตรวจสอบ'];
 const CUST_STATUS = ['pending' => 'รออนุมัติ', 'active' => 'ใช้งานได้', 'rejected' => 'ไม่อนุมัติ', 'suspended' => 'ระงับการใช้งาน'];
 const SLIP_MAX = 4 * 1024 * 1024;
@@ -270,6 +270,68 @@ function bill_from_contract(string $docId, array $d): int
         $made++;
     }
     return $made;
+}
+
+/* ---------------------------------------------------------------- ลบ / ยกเลิกยอดชำระ
+ * ลบได้เฉพาะยอดที่ยังไม่ชำระ (รอชำระ/ยกเลิก) — ยอดที่ชำระแล้วยกเลิกได้เมื่อทั้งสองฝ่ายยืนยัน:
+ * ฝ่ายหนึ่งขอยกเลิก (bill.void = {by: school|cust, at, reason}) อีกฝ่ายกดยืนยัน → status void (ใบเสร็จขึ้นตรา "ยกเลิก") */
+
+function bill_deletable(array $b): bool
+{
+    return in_array($b['status'] ?? '', ['unpaid', 'cancel'], true);
+}
+
+/** ขอ / ยืนยัน / ปฏิเสธ / ถอน การยกเลิกยอดที่ชำระแล้ว $side = school|cust คืนข้อความผิดพลาด ('' = สำเร็จ) */
+function bill_void_action(string $id, string $side, string $act, string $reason = ''): string
+{
+    $b = bill_get($id);
+    if (!$b || ($b['status'] ?? '') !== 'paid') {
+        return 'ยกเลิกได้เฉพาะรายการที่ชำระแล้ว';
+    }
+    $req = (array) ($b['void'] ?? []);
+    $log = (array) ($b['void_log'] ?? []);
+    $now = date('Y-m-d H:i:s');
+    $who = $side === 'school' ? (int) (me()['id'] ?? 0) : 0;
+    switch ($act) {
+        case 'request':
+            $reason = mb_substr(trim($reason), 0, 500);
+            if ($reason === '') {
+                return 'กรุณาระบุเหตุผลที่ขอยกเลิก';
+            }
+            if ($req) {
+                return 'มีคำขอยกเลิกรายการนี้อยู่แล้ว';
+            }
+            $b['void'] = ['by' => $side, 'at' => $now, 'reason' => $reason, 'who' => $who];
+            $log[] = [$now, $side, 'request', $reason];
+            break;
+        case 'confirm':
+            if (!$req || ($req['by'] ?? '') === $side) {
+                return 'ต้องให้อีกฝ่ายเป็นผู้ยืนยันการยกเลิก';
+            }
+            $b['status'] = 'void';
+            $b['void']['ok_by'] = $side;
+            $b['void']['ok_at'] = $now;
+            $b['void']['ok_who'] = $who;
+            $log[] = [$now, $side, 'confirm', ''];
+            if (($b['slip'] ?? '') !== '' && ($sl = slip_get((string) $b['slip']))) {
+                $sl['voided'] = $now;
+                slip_put($sl['id'], $sl);
+            }
+            break;
+        case 'reject':
+        case 'withdraw':
+            if (!$req || (($req['by'] ?? '') === $side) !== ($act === 'withdraw')) {
+                return $act === 'withdraw' ? 'ถอนได้เฉพาะคำขอของตนเอง' : 'ไม่มีคำขอจากอีกฝ่าย';
+            }
+            unset($b['void']);
+            $log[] = [$now, $side, $act, mb_substr(trim($reason), 0, 500)];
+            break;
+        default:
+            return 'คำสั่งไม่ถูกต้อง';
+    }
+    $b['void_log'] = array_slice($log, -20);
+    bill_put($id, $b);
+    return '';
 }
 
 /** สร้างยอดชำระจากใบแจ้งหนี้ (ยอดเดียว) — มีแล้วและยังไม่ชำระ: ปรับรายการ/ยอด/กำหนดชำระตามใบแจ้งหนี้ คืน 1 = สร้าง/ปรับ, 0 = ไม่ได้ทำ */
@@ -600,9 +662,11 @@ function rc_html(array $s): string
         .'<table><tr><th style="width:1.4cm">ลำดับ</th><th>รายการ</th><th style="width:3.6cm">จำนวนเงิน (บาท)</th></tr>'.$items
         .'<tr><td colspan="2" class="c">('.sb_bahttext($sum).')</td><td class="r"><b>'.money($sum).'</b></td></tr></table>'
         .'<div style="margin-top:8pt">ชำระโดย โอนเงินผ่าน QR พร้อมเพย์'.(($s['paid_at'] ?? '') !== '' ? ' เมื่อ '.th_date(substr((string) $s['paid_at'], 0, 10), ' ').' เวลา '.h(substr((string) $s['paid_at'], 11, 5)).' น.' : '')
-        .' — ตรวจสอบหลักฐานการชำระเงินแล้ว <span class="paid" style="margin-left:10pt">ชำระแล้ว</span></div>'
+        .' — ตรวจสอบหลักฐานการชำระเงินแล้ว'.(($s['voided'] ?? '') === '' ? ' <span class="paid" style="margin-left:10pt">ชำระแล้ว</span>' : '').'</div>'
         .'<div class="sg"><div>ลงชื่อ <span class="sgl">........................................'.$sig.'</span> ผู้รับเงิน<br>('.($wname !== '' ? h($wname) : str_repeat('&nbsp;', 30)).')<br>ฝ่ายการเงิน</div></div>'
-        .'<div style="margin-top:14pt;font-size:13pt;color:#555">ใบเสร็จนี้ออกโดยระบบสารสนเทศเมื่อฝ่ายการเงินตรวจสอบหลักฐานการชำระเงินแล้ว</div>';
+        .'<div style="margin-top:14pt;font-size:13pt;color:#555">ใบเสร็จนี้ออกโดยระบบสารสนเทศเมื่อฝ่ายการเงินตรวจสอบหลักฐานการชำระเงินแล้ว</div>'
+        .(($s['voided'] ?? '') !== '' ? '<div style="position:relative;height:0"><div style="position:absolute;left:50%;bottom:6cm;transform:translateX(-50%) rotate(-18deg);border:4px solid #C00;color:#C00;font-size:44pt;font-weight:bold;padding:2pt 22pt;opacity:.75;white-space:nowrap">ยกเลิก</div></div>'
+            .'<div style="color:#C00;font-weight:bold;margin-top:6pt">รายการนี้ถูกยกเลิกเมื่อ '.th_date(substr((string) $s['voided'], 0, 10), ' ').' (ยืนยันทั้งสองฝ่าย)</div>' : '');
 }
 
 function rc_output(array $s, string $bar): void
@@ -618,7 +682,7 @@ function rc_output(array $s, string $bar): void
 
 function pay_badge(string $status, array $map): string
 {
-    $col = ['unpaid' => '#B9770E', 'pending' => '#1F618D', 'paid' => '#1E8449', 'approved' => '#1E8449', 'active' => '#1E8449', 'cancel' => '#7F8C8D', 'rejected' => '#C0392B', 'suspended' => '#C0392B'][$status] ?? '#555';
+    $col = ['unpaid' => '#B9770E', 'pending' => '#1F618D', 'paid' => '#1E8449', 'approved' => '#1E8449', 'active' => '#1E8449', 'cancel' => '#7F8C8D', 'void' => '#7B241C', 'rejected' => '#C0392B', 'suspended' => '#C0392B'][$status] ?? '#555';
     return '<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;color:#fff;background:'.$col.'">'.h($map[$status] ?? $status).'</span>';
 }
 
@@ -808,6 +872,21 @@ function adm_bill(bool $post)
         bill_put($b['id'], $b);
         admin_done('bill');
     }
+    // ลบ: เฉพาะยอดที่ยังไม่ชำระ (del=<id> ตรวจที่มาของคำขอโดย mis_csrf_guard)
+    if (isset($_GET['del']) && ($b = bill_get((string) $_GET['del'])) && bill_deletable($b)) {
+        q('DELETE FROM {mis_data} WHERE `kind`=? AND `r1`=?', ['bill', (string) $b['id']]);
+        admin_done('bill');
+    }
+    $verr = '';
+    if ($post && isset($_POST['void_act'])) {
+        $verr = bill_void_action((string) ($_POST['id'] ?? ''), 'school', (string) $_POST['void_act'], (string) ($_POST['reason'] ?? ''));
+        if ($verr === '') {
+            admin_done('bill');
+        }
+    }
+    $vform = fn(string $id, string $act, string $label, string $col, string $ask) => '<form method="post" action="'.h(a_url('bill')).'" style="display:inline;margin:0" onsubmit="'.h($ask).'">'
+        .'<input type="hidden" name="id" value="'.h($id).'"/><input type="hidden" name="void_act" value="'.h($act).'"/><input type="hidden" name="reason" value=""/>'
+        .'<a href="javascript:void(0)" onclick="var f=this.parentNode;if(f.onsubmit()!==false)f.submit();" style="color:'.$col.';white-space:nowrap">'.h($label).'</a></form>';
     $cf = (string) ($_GET['c'] ?? '');
     $st = isset(BILL_STATUS[(string) ($_GET['s'] ?? '')]) ? (string) $_GET['s'] : '';
     $custs = cust_all();
@@ -823,15 +902,41 @@ function adm_bill(bool $post)
         $rows .= zrow([[$i + 1, ' align="center"'], $c ? h(cust_label($c)) : '<span class="gray_12">-</span>', h((string) $b['title']).(($b['contract'] ?? '') !== '' ? ' <span class="gray_12">(ตามสัญญา)</span>' : ''),
             [($b['due'] ?? '') !== '' ? th_date((string) $b['due'], ' ') : '-', ' style="white-space:nowrap"'], [money($b['amount']), ' align="right"'], pay_badge((string) ($b['status'] ?? ''), BILL_STATUS),
             [(($b['status'] ?? '') === 'unpaid' ? edit_link(a_url('bill', '&func=Edit&id='.rawurlencode($id))).' <a href="'.h(a_url('bill', '&cancel='.rawurlencode($id))).'" style="color:#C0392B" onclick="return confirm(\'ยกเลิกยอดนี้?\')">ยกเลิก</a>' : '')
-                .(($b['slip'] ?? '') !== '' ? '<a href="'.h(a_url('slip', '&func=View&id='.rawurlencode((string) $b['slip']))).'">สลิป/ใบเสร็จ</a>' : ''), ' align="center" style="white-space:nowrap"']], $i++);
+                .(bill_deletable($b) ? ' '.del_link(a_url('bill', '&del='.rawurlencode($id))) : '')
+                .(($b['slip'] ?? '') !== '' ? '<a href="'.h(a_url('slip', '&func=View&id='.rawurlencode((string) $b['slip']))).'">สลิป/ใบเสร็จ</a>' : '')
+                .bill_void_cell($id, $b, $vform), ' align="center" style="white-space:nowrap"']], $i++);
     }
     $cOpts = ['' => '- ผู้สมัครทุกราย -'];
     foreach ($custs as $k => $c) {
         $cOpts[$k] = cust_label($c);
     }
     $filter = pick_form('bill', ['c' => ['ผู้สมัคร', $cOpts, $cf], 's' => ['สถานะ', ['' => '- ทุกสถานะ -'] + BILL_STATUS, $st]]);
-    return ['ยอดที่ต้องชำระ', $filter.list_table('ยอดที่ต้องชำระของผู้สมัคร/ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ผู้สมัคร', 'รายการ', 'กำหนดชำระ', 'ยอดเงิน', 'สถานะ', ['', ' style="width:110px"']], $rows,
+    return ['ยอดที่ต้องชำระ', ($verr !== '' ? msg_box(h($verr), false) : '').$filter.list_table('ยอดที่ต้องชำระของผู้สมัคร/ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ผู้สมัคร', 'รายการ', 'กำหนดชำระ', 'ยอดเงิน', 'สถานะ', ['', ' style="width:110px"']], $rows,
         $i.' รายการ รวม '.money($sum).' บาท', btn('กำหนดยอดที่ต้องชำระ', a_url('bill', '&func=Edit'), 'add')), head_btn('เพิ่ม', a_url('bill', '&func=Edit'), 'add')];
+}
+
+/** ช่องจัดการการยกเลิกยอดที่ชำระแล้ว (หน้าแอดมิน) */
+function bill_void_cell(string $id, array $b, callable $vform): string
+{
+    $st = (string) ($b['status'] ?? '');
+    if ($st === 'void') {
+        return '<div style="font-size:11px;color:#7B241C;white-space:normal">ยกเลิกเมื่อ '.h(substr((string) ($b['void']['ok_at'] ?? ''), 0, 16)).'<br>เหตุผล: '.h((string) ($b['void']['reason'] ?? '')).'</div>';
+    }
+    if ($st !== 'paid') {
+        return $st === 'pending' ? '<div style="font-size:11px;color:#888;white-space:normal">ตรวจสลิปก่อน (อนุมัติ/ไม่อนุมัติ)</div>' : '';
+    }
+    $req = (array) ($b['void'] ?? []);
+    if (!$req) {
+        return '<div style="margin-top:3px">'.$vform($id, 'request', 'ขอยกเลิก (ชำระแล้ว)', '#C0392B',
+            "var r=prompt('เหตุผลที่ขอยกเลิกรายการที่ชำระแล้ว (ผู้สมัครต้องยืนยันก่อนจึงจะยกเลิก)');if(!r)return false;this.elements.reason.value=r;return true;").'</div>';
+    }
+    if (($req['by'] ?? '') === 'school') {
+        return '<div style="font-size:11px;color:#B9770E;white-space:normal;margin-top:3px">ขอยกเลิกแล้ว รอผู้สมัครยืนยัน<br>“'.h((string) $req['reason']).'”</div>'
+            .$vform($id, 'withdraw', 'ถอนคำขอ', '#555', "return confirm('ถอนคำขอยกเลิก?');");
+    }
+    return '<div style="font-size:11px;color:#C0392B;white-space:normal;margin-top:3px"><b>ผู้สมัครขอยกเลิก</b><br>“'.h((string) $req['reason']).'”</div>'
+        .$vform($id, 'confirm', 'ยืนยันยกเลิก', '#C0392B', "return confirm('ยืนยันยกเลิกรายการที่ชำระแล้วนี้? (ใบเสร็จจะถูกประทับว่ายกเลิก)');").' · '
+        .$vform($id, 'reject', 'ไม่ยืนยัน', '#555', "var r=prompt('เหตุผลที่ไม่ยืนยัน (ไม่บังคับ)','');if(r===null)return false;this.elements.reason.value=r;return true;");
 }
 
 function adm_bill_Edit(bool $post)

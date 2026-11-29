@@ -24,6 +24,7 @@ const SB_TYPES = [
     'cert' => ['หนังสือรับรอง', 'out'],
     'petition' => ['คำร้อง', ''],
     'quote' => ['ใบเสนอราคา', 'quote'],
+    'invoice' => ['ใบแจ้งหนี้', 'invoice'],
     'contract' => ['หนังสือสัญญา', 'contract'],
 ];
 
@@ -35,20 +36,20 @@ const SB_URGENCY = ['' => 'ปกติ', 'ด่วน' => 'ด่วน', 'ด
 
 /** ช่องในฟอร์มที่แต่ละประเภทใช้ */
 const SB_FIELDS = [
-    'no' => ['ext', 'memo', 'stamp', 'order', 'announce', 'cert', 'quote', 'contract'],
+    'no' => ['ext', 'memo', 'stamp', 'order', 'announce', 'cert', 'quote', 'invoice', 'contract'],
     'urgency' => ['ext', 'memo', 'stamp'],
     'org' => ['ext', 'cert'],
     'memo_org' => ['memo'],
     'org_name' => ['stamp', 'order', 'announce'],
     'place' => ['petition', 'contract'],
-    'title' => ['ext', 'memo', 'order', 'announce', 'petition', 'quote', 'contract'],
-    'to' => ['ext', 'memo', 'stamp', 'petition', 'quote'],
+    'title' => ['ext', 'memo', 'order', 'announce', 'petition', 'quote', 'invoice', 'contract'],
+    'to' => ['ext', 'memo', 'stamp', 'petition', 'quote', 'invoice'],
     'ref' => ['ext'],
     'encl' => ['ext'],
     'closing' => ['ext'],
-    'sign_pid' => ['ext', 'memo', 'order', 'announce', 'cert', 'quote', 'contract'],
-    'sign_name' => ['ext', 'memo', 'order', 'announce', 'cert', 'quote', 'contract'],
-    'sign_pos' => ['ext', 'memo', 'order', 'announce', 'cert', 'quote', 'contract'],
+    'sign_pid' => ['ext', 'memo', 'order', 'announce', 'cert', 'quote', 'invoice', 'contract'],
+    'sign_name' => ['ext', 'memo', 'order', 'announce', 'cert', 'quote', 'invoice', 'contract'],
+    'sign_pos' => ['ext', 'memo', 'order', 'announce', 'cert', 'quote', 'invoice', 'contract'],
     'sender' => ['petition'],
     'approve' => ['petition'],
     'dept' => ['ext', 'stamp'],
@@ -57,10 +58,14 @@ const SB_FIELDS = [
     'email' => ['ext', 'stamp'],
     'cc' => ['ext'],
     'q_issuer' => ['quote'],
-    'q_vendor' => ['quote'],
-    'q_cust' => ['quote'],
-    'q_items' => ['quote'],
-    'q_vat' => ['quote'],
+    'q_vendor' => ['quote', 'invoice'],
+    'q_cust' => ['quote', 'invoice'],
+    'q_items' => ['quote', 'invoice'],
+    'q_vat' => ['quote', 'invoice'],
+    'inv_cust' => ['invoice'],
+    'inv_due' => ['invoice'],
+    'inv_pay' => ['invoice'],
+    'inv_qr' => ['invoice'],
     'q_valid' => ['quote'],
     'q_deliver' => ['quote'],
     'q_plans' => ['quote'],
@@ -109,7 +114,7 @@ function sb_cfg_default(): array
     $phone = trim((string) cfg('phone', '')) ?: '0 5373 1268';
     $dir = function_exists('rpt_signer') ? rpt_signer('ผู้อำนวยการ') : '';
     return [
-        'fmt_out' => '{n}/{y}', 'fmt_memo' => '{n}/{y}', 'fmt_order' => '{n}/{y}', 'fmt_announce' => '', 'fmt_quote' => '{n}/{y}', 'fmt_contract' => '{n}/{y}',
+        'fmt_out' => '{n}/{y}', 'fmt_memo' => '{n}/{y}', 'fmt_order' => '{n}/{y}', 'fmt_announce' => '', 'fmt_quote' => '{n}/{y}', 'fmt_invoice' => '{n}/{y}', 'fmt_contract' => '{n}/{y}',
         'org' => implode("\n", array_filter([$school, $l1, $l2])),
         'memo_org' => $school.' โทร. '.$phone,
         'org_name' => $school,
@@ -186,6 +191,7 @@ function sb_settings_form(array $c): array
         ['รูปแบบเลขที่ ประกาศ', inp('fmt_announce', $c['fmt_announce'], 260).$tip('เว้นว่าง = ประกาศไม่มีเลขที่'), false],
         ['รูปแบบเลขที่ หนังสือสัญญา', inp('fmt_contract', $c['fmt_contract'], 260), false],
         ['รูปแบบเลขที่ ใบเสนอราคา (ในนามโรงเรียน)', inp('fmt_quote', $c['fmt_quote'], 260).$tip('ใบเสนอราคาในนามร้านค้า ใช้เลขที่ของร้านที่พิมพ์เอง'), false],
+        ['รูปแบบเลขที่ ใบแจ้งหนี้', inp('fmt_invoice', $c['fmt_invoice'], 260).$tip('เช่น <b>INV{n}/{y}</b> หรือ {n}/{y}'), false],
         ['ส่วนราชการเจ้าของหนังสือ (หนังสือภายนอก/รับรอง)', $ta('org').$tip('บรรทัดแรกชื่อโรงเรียน บรรทัดถัดไปที่ตั้ง — พิมพ์ชิดขวาบนหนังสือ'), false],
         ['ส่วนราชการ (บันทึกข้อความ)', inp('memo_org', $c['memo_org'], 520), false],
         ['ชื่อส่วนราชการ (คำสั่ง/ประกาศ/ประทับตรา)', inp('org_name', $c['org_name'], 520).$tip('ใช้ต่อท้าย "คำสั่ง..." "ประกาศ..." และตราชื่อส่วนราชการในหนังสือประทับตรา'), false],
@@ -242,6 +248,11 @@ function adm_sb_letter(bool $post)
         $n = bill_from_contract((string) $_GET['seed'], $cd);
         redirect(a_url('bill', '&c='.rawurlencode((string) ($cd['ct_cust'] ?? '')).'&msg='.($n > 0 ? 'saved' : 'none')));
     }
+    // ใบแจ้งหนี้ → ยอดชำระออนไลน์ของลูกค้า (ยอดเดียว; ยังไม่ชำระ = ปรับยอดตามใบแจ้งหนี้ล่าสุด)
+    if (isset($_GET['seed']) && $cd && ($cd['type'] ?? '') === 'invoice') {
+        $n = bill_from_invoice((string) $_GET['seed'], $cd);
+        redirect(a_url('bill', '&c='.rawurlencode((string) ($cd['inv_cust'] ?? '')).'&msg='.($n > 0 ? 'saved' : 'none')));
+    }
     if ($func === 'Edit') {
         return sb_form((string) ($_GET['id'] ?? ''), (string) ($_GET['type'] ?? ''));
     }
@@ -268,6 +279,9 @@ function adm_sb_letter(bool $post)
     foreach ($list as $i => [$id, $d]) {
         $urg = (string) ($d['urgency'] ?? '');
         $pr = '<a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($id))).'" target="_blank" class="icontooltip" title="พิมพ์ / ดูตัวอย่าง"><img src="../icon_tools/vec_print_dark.png" height="17"/></a>';
+        if (($d['type'] ?? '') === 'invoice' && ($d['inv_cust'] ?? '') !== '' && sb_quote_calc($d)['total'] > 0) {
+            $pr .= ' <a href="'.h(a_url('sb_letter', '&seed='.rawurlencode($id))).'" title="สร้างยอดให้ลูกค้าชำระออนไลน์ตามใบแจ้งหนี้นี้" style="font-size:11px;white-space:nowrap" onclick="return confirm(\'สร้างยอดชำระออนไลน์ตามใบแจ้งหนี้นี้ให้ลูกค้า? (สร้างแล้วจะไม่สร้างซ้ำ)\')">สร้างยอดชำระ</a>';
+        }
         if (($d['type'] ?? '') === 'contract' && ($d['ct_cust'] ?? '') !== '' && (float) ($d['ct_amount'] ?? 0) > 0) {
             $pr .= ' <a href="'.h(a_url('sb_letter', '&seed='.rawurlencode($id))).'" title="สร้างยอดชำระทุกงวดให้คู่สัญญา" style="font-size:11px;white-space:nowrap" onclick="return confirm(\'สร้างยอดชำระตามงวดของสัญญานี้? (งวดที่สร้างแล้วจะไม่สร้างซ้ำ)\')">สร้างยอดชำระ</a>';
         }
@@ -276,8 +290,9 @@ function adm_sb_letter(bool $post)
             [h($d['no'] ?? '') ?: '-', ' style="white-space:nowrap"'],
             [($d['date'] ?? '') !== '' ? th_date($d['date'], ' ') : '<span class="gray_12">ไม่ระบุวัน</span>', ' style="white-space:nowrap"'],
             h(SB_TYPES[$d['type'] ?? ''][0] ?? '').($urg !== '' ? ' <b style="color:#E00">'.h($urg).'</b>' : ''),
-            ($d['type'] ?? '') === 'quote' ? h(trim(($d['title'] ?? '') !== '' ? $d['title'] : strtok((string) ($d['q_vendor'] ?? ''), "\n"))).' <span class="gray_12">('.number_format(sb_quote_calc($d)['total'], 2).' บาท)</span>'
-                : (h($d['title'] ?? '') ?: '<span class="gray_12">'.h(mb_substr((string) ($d['body'] ?? ''), 0, 60)).'</span>'),
+            ($d['type'] ?? '') === 'invoice' ? (h($d['title'] ?? '') ?: 'ใบแจ้งหนี้').' <span class="gray_12">('.number_format(sb_quote_calc($d)['total'], 2).' บาท'.(($d['inv_due'] ?? '') !== '' ? ' ชำระภายใน '.th_date($d['inv_due'], ' ') : '').')</span>'
+            : (($d['type'] ?? '') === 'quote' ? h(trim(($d['title'] ?? '') !== '' ? $d['title'] : strtok((string) ($d['q_vendor'] ?? ''), "\n"))).' <span class="gray_12">('.number_format(sb_quote_calc($d)['total'], 2).' บาท)</span>'
+                : (h($d['title'] ?? '') ?: '<span class="gray_12">'.h(mb_substr((string) ($d['body'] ?? ''), 0, 60)).'</span>')),
             h(($d['type'] ?? '') === 'contract' ? strtok((string) ($d['ct_b'] ?? ''), "\n") : ($d['to'] ?? '')),
             h(($d['type'] ?? '') === 'petition' ? ($d['sender'] ?? '') : ($d['sign_name'] ?? '')),
             [$pr.' '.edit_link(a_url('sb_letter', '&func=Edit&id='.rawurlencode($id))).' '.del_link(a_url('sb_letter', '&del='.rawurlencode($id))), ' align="center" style="white-space:nowrap" width="80"'],
@@ -318,6 +333,11 @@ function sb_form(string $id, string $type): array
             'ct_start' => date('Y-m-d'), 'ct_logo' => '1'];
         if ($type === 'contract') {
             $d['place'] = $c['org_name'];
+        }
+        if ($type === 'invoice') {
+            $d['inv_pay'] = sb_invoice_pay_default();
+            $d['inv_qr'] = function_exists('pay_cfg') && pay_cfg()['promptpay'] !== '' ? '1' : '';
+            $d['inv_due'] = date('Y-m-d', strtotime('+30 days'));
         }
     }
     $v = fn($k) => (string) ($d[$k] ?? '');
@@ -383,12 +403,17 @@ function sb_form(string $id, string $type): array
         'email' => ['ไปรษณีย์อิเล็กทรอนิกส์', inp('email', $v('email'), 300), false],
         'cc' => ['สำเนาส่ง', $ta('cc', 40).$tip('ถ้ามี — บรรทัดละรายการ'), false],
         'q_issuer' => ['ผู้เสนอราคา', $issR, true],
-        'q_vendor' => ['ชื่อ/ที่อยู่ผู้เสนอราคา', $ta('q_vendor', 75).$tip('บรรทัดแรกชื่อโรงเรียน/ร้าน/บริษัท บรรทัดถัดไป ที่อยู่ เลขประจำตัวผู้เสียภาษี โทร. — พิมพ์เป็นหัวกระดาษ'), true],
-        'q_cust' => ['ที่อยู่ผู้รับข้อเสนอ', $ta('q_cust', 45).$tip('ถ้ามี — พิมพ์ใต้บรรทัด "เรียน"'), false],
+        'q_vendor' => ['<span id="sb_qv_l">ชื่อ/ที่อยู่ผู้เสนอราคา</span>', $ta('q_vendor', 75).$tip('บรรทัดแรกชื่อโรงเรียน/ร้าน/บริษัท บรรทัดถัดไป ที่อยู่ เลขประจำตัวผู้เสียภาษี โทร. — พิมพ์เป็นหัวกระดาษ'), true],
+        'q_cust' => ['<span id="sb_qc_l">ที่อยู่ผู้รับข้อเสนอ</span>', $ta('q_cust', 45).$tip('ถ้ามี — พิมพ์ใต้บรรทัด "เรียน"'), false],
         'q_items' => ['รายการ', $itHtml, true],
         'q_vat' => ['ภาษีมูลค่าเพิ่ม', $vatR, false],
         'q_valid' => ['ยืนราคา', inp('q_valid', $v('q_valid'), 60).' วัน นับจากวันที่เสนอราคา', false],
         'q_plans' => ['ประมาณการค่าใช้จ่าย<br><span class="gray_12" style="font-weight:normal">(ไม่ใช่ยอดเรียกเก็บจริง)</span>', sb_plans_editor(is_array($d['q_plans'] ?? null) ? $d['q_plans'] : []), false],
+        'inv_cust' => ['ลูกค้า (ผู้สมัคร/ผู้ซื้อบริการ)', sb_ct_cust_sel($v('inv_cust'), 'inv_cust').$tip('เลือกเพื่อเติมชื่อ/ที่อยู่ให้อัตโนมัติ และสร้างยอดให้ลูกค้าชำระออนไลน์ได้ (ปุ่ม "สร้างยอดชำระ" ในทะเบียนหนังสือ) — ไม่เลือกก็ได้ พิมพ์ชื่อลูกค้าเองที่ช่อง "เรียน"'), false],
+        'inv_due' => ['กำหนดชำระภายในวันที่', inp('inv_due', $v('inv_due') !== '' ? iso_to_be($v('inv_due')) : '', 120, 'text', 'placeholder="วว/ดด/ปปปป"').$tip('เว้นว่าง = ไม่พิมพ์กำหนดชำระ'), false],
+        'inv_pay' => ['ช่องทางการชำระเงิน', $ta('inv_pay', 62).$tip('เช่น ธนาคาร / ชื่อบัญชี / เลขที่บัญชี — ค่าเริ่มต้นจาก "ตั้งค่าบัญชีรับชำระเงิน" ของระบบ'), false],
+        'inv_qr' => ['QR พร้อมเพย์', '<label><input type="checkbox" name="inv_qr" value="1"'.($v('inv_qr') !== '' ? ' checked' : '').' style="width:auto;height:auto;vertical-align:-2px"/> พิมพ์ QR พร้อมเพย์ตามยอดรวมทั้งสิ้นในใบแจ้งหนี้</label>'
+            .(function_exists('pay_cfg') && pay_cfg()['promptpay'] === '' ? $tip('<span style="color:#C0392B">ยังไม่ได้ตั้งเบอร์/เลขพร้อมเพย์ — ตั้งที่ ระบบนักเรียน › ตั้งค่าบัญชีรับชำระเงิน</span>') : ''), false],
         'ct_cust' => ['ผู้สมัคร/ผู้ซื้อบริการ (คู่สัญญา)', sb_ct_cust_sel($v('ct_cust')).$tip('เลือกเพื่อเติมข้อมูลฝ่ายที่สอง และให้คู่สัญญาเห็นสัญญา/ยอดชำระในระบบ (เข้าระบบหน้าเดียวกับนักเรียน)'), false],
         'ct_logo' => ['ตราโรงเรียน', '<label><input type="checkbox" name="ct_logo" value="1"'.($v('ct_logo') !== '0' ? ' checked' : '').' style="width:auto;height:auto;vertical-align:-2px"/> แสดงตราโรงเรียนกึ่งกลางหัวสัญญา</label>', false],
         'ct_a' => ['ฝ่ายที่หนึ่ง (โรงเรียน)', $ta('ct_a', 45).$tip('ชื่อและที่ตั้ง — ผู้ลงนามแทนเลือกที่ช่อง "ผู้ลงนาม" ด้านล่าง (ลายเซ็นขึ้นได้)'), false],
@@ -403,8 +428,8 @@ function sb_form(string $id, string $type): array
         'q_deliver' => ['กำหนดส่งมอบ', 'ภายใน '.inp('q_deliver', $v('q_deliver'), 60).' วัน นับจากวันที่ได้รับใบสั่งซื้อ/สั่งจ้าง'.$tip('เว้นว่าง = ไม่พิมพ์บรรทัดนี้'), false],
     ];
     // ลำดับช่อง (ช่องที่ไม่ใช้กับประเภทที่เลือกจะถูกซ่อน): ใบเสนอราคาเรียง ผู้เสนอ > เลขที่/วันที่ > เรียน > รายการ > หมายเหตุ > ผู้ลงนาม
-    $seq = ['type', 'q_issuer', 'q_vendor', 'no', 'urgency', 'date', 'org', 'memo_org', 'org_name', 'place', 'title', 'to', 'q_cust', 'ref', 'encl',
-        'ct_cust', 'ct_logo', 'ct_a', 'ct_b', 'ct_b_rep', 'ct_la', 'q_items', 'q_vat', 'q_plans', 'q_valid', 'q_deliver', 'body', 'ct_plan'];
+    $seq = ['type', 'q_issuer', 'q_vendor', 'no', 'urgency', 'date', 'org', 'memo_org', 'org_name', 'place', 'title', 'inv_cust', 'to', 'q_cust', 'ref', 'encl',
+        'ct_cust', 'ct_logo', 'ct_a', 'ct_b', 'ct_b_rep', 'ct_la', 'q_items', 'q_vat', 'q_plans', 'q_valid', 'q_deliver', 'inv_due', 'inv_pay', 'inv_qr', 'body', 'ct_plan'];
     $rows = array_merge(array_replace(array_flip($seq), array_intersect_key($rows, array_flip($seq))), $rows);
     $tr = '';
     foreach ($rows as $k => [$label, $html, $req]) {
@@ -422,10 +447,11 @@ function sb_form(string $id, string $type): array
         .'<span style="margin-left:3px;float:left;width:65px"><a href="'.h(a_url('sb_letter')).'" id="Clearbtns"><img src="../icon_tools/vec_x_white.png" border="0" height="14" style="margin-top:-5px"/> กลับ</a></span></div></div></form></div>'
         .'<script>function sbType(){var t=document.getElementById("sb_type").value;var r=document.querySelectorAll("tr.sbf");for(var i=0;i<r.length;i++){r[i].style.display=r[i].classList.contains("sbf-"+t)?"":"none";}'
         .'document.getElementById("sb_to_l").textContent=t==="stamp"?"ถึง":"เรียน";'
-        .'document.getElementById("sb_body_l").textContent=t==="quote"?"หมายเหตุ / เงื่อนไข":(t==="contract"?"ข้อสัญญา (บรรทัดละ ๑ ข้อ / ข้อย่อยขึ้นต้นด้วย -)":"ข้อความ");document.getElementById("sb_body_t").style.display=(t==="quote"||t==="contract")?"none":"";document.getElementById("sb_body_ct").style.display=t==="contract"?"":"none";'
-        .'var bs=document.getElementById("sb_body_l").parentNode.querySelector(".warningfiilsign");if(bs)bs.firstChild.nodeValue=(t==="quote"||t==="contract")?"":"*";'
+        .'var qi=(t==="quote"||t==="invoice");document.getElementById("sb_body_l").textContent=qi?(t==="invoice"?"หมายเหตุ":"หมายเหตุ / เงื่อนไข"):(t==="contract"?"ข้อสัญญา (บรรทัดละ ๑ ข้อ / ข้อย่อยขึ้นต้นด้วย -)":"ข้อความ");document.getElementById("sb_body_t").style.display=(qi||t==="contract")?"none":"";document.getElementById("sb_body_ct").style.display=t==="contract"?"":"none";'
+        .'document.getElementById("sb_qv_l").textContent=t==="invoice"?"ชื่อ/ที่อยู่ผู้ออกใบแจ้งหนี้":"ชื่อ/ที่อยู่ผู้เสนอราคา";document.getElementById("sb_qc_l").textContent=t==="invoice"?"ที่อยู่ลูกค้า / ผู้ชำระเงิน":"ที่อยู่ผู้รับข้อเสนอ";'
+        .'var bs=document.getElementById("sb_body_l").parentNode.querySelector(".warningfiilsign");if(bs)bs.firstChild.nodeValue=(qi||t==="contract")?"":"*";'
         .'document.getElementById("sb_title_l").textContent=t==="contract"?"ชื่อสัญญา":"เรื่อง";document.getElementById("sb_place_l").textContent=t==="contract"?"ทำที่":"เขียนที่";'
-        .'document.querySelector("textarea[name=body]").style.height=t==="quote"?"70px":"230px";}sbType();'
+        .'document.querySelector("textarea[name=body]").style.height=qi?"70px":"230px";}sbType();'
         // ใบเสนอราคา: สลับค่าเริ่มต้นเมื่อเปลี่ยนผู้เสนอราคา + คำนวณยอด
         .'var QD='.json_encode(['school' => ['q_vendor' => sb_quote_school(), 'sign_pid' => (string) person_id_by_name($c['sign_name']), 'sign_name' => $c['sign_name'], 'sign_pos' => $c['sign_pos'], 'to' => ''],
             'vendor' => ['q_vendor' => '', 'sign_pid' => '0', 'sign_name' => '', 'sign_pos' => '', 'to' => 'ผู้อำนวยการ'.cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา')]], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP).';'
@@ -460,7 +486,7 @@ function sb_save()
         return ['ไม่พบหนังสือ', msg_box('ไม่พบหนังสือที่ต้องการแก้ไข', false)];
     }
     $type = isset(SB_TYPES[(string) ($_POST['type'] ?? '')]) ? (string) $_POST['type'] : 'ext';
-    $long = ['org', 'ref', 'encl', 'sign_pos', 'approve', 'cc', 'q_vendor', 'q_cust', 'ct_a', 'ct_b', 'ct_w'];
+    $long = ['org', 'ref', 'encl', 'sign_pos', 'approve', 'cc', 'q_vendor', 'q_cust', 'ct_a', 'ct_b', 'ct_w', 'inv_pay'];
     $d = ['type' => $type];
     foreach (array_keys(SB_FIELDS) as $k) {
         $val = str_replace("\r", '', (string) ($_POST[$k] ?? ''));
@@ -478,12 +504,13 @@ function sb_save()
     if ($dt !== '' && $d['date'] === '') {
         return ['ออกหนังสือ', msg_box('รูปแบบวันที่ไม่ถูกต้อง (วว/ดด/ปปปป)', false).sb_form($id, $type)[1]];
     }
-    $d['q_issuer'] = $d['q_issuer'] === 'vendor' ? 'vendor' : 'school';
+    $d['q_issuer'] = $type === 'quote' && $d['q_issuer'] === 'vendor' ? 'vendor' : 'school';
     $d['q_vat'] = isset(SB_VAT[$d['q_vat']]) ? $d['q_vat'] : 'none';
     $d['q_valid'] = preg_replace('/\D/', '', $d['q_valid']);
     $d['q_deliver'] = preg_replace('/\D/', '', $d['q_deliver']);
     $d['q_items'] = [];
-    if ($type === 'quote') {
+    $qn = $type === 'invoice' ? 'ออกใบแจ้งหนี้' : 'ออกใบเสนอราคา';
+    if ($type === 'quote' || $type === 'invoice') {
         $num = fn($x) => trim(str_replace([',', ' '], '', (string) $x));
         $ds = (array) ($_POST['it_desc'] ?? []);
         foreach ($ds as $i => $desc) {
@@ -495,7 +522,7 @@ function sb_save()
             }
             if (($qty !== '' && !is_numeric($qty)) || ($price !== '' && !is_numeric($price))) {
                 $_POST['it_desc'] = $ds;
-                return ['ออกใบเสนอราคา', msg_box('จำนวน/ราคาต่อหน่วย ต้องเป็นตัวเลข (รายการที่ '.($i + 1).')', false).sb_form($id, $type)[1]];
+                return [$qn, msg_box('จำนวน/ราคาต่อหน่วย ต้องเป็นตัวเลข (รายการที่ '.($i + 1).')', false).sb_form($id, $type)[1]];
             }
             $d['q_items'][] = [$desc, $qty, mb_substr(trim((string) ($_POST['it_unit'][$i] ?? '')), 0, 40), $price];
             if (count($d['q_items']) >= 100) {
@@ -503,7 +530,7 @@ function sb_save()
             }
         }
         $d['q_plans'] = [];
-        foreach ((array) ($_POST['pl_name'] ?? []) as $i => $pn) {
+        foreach ($type === 'quote' ? (array) ($_POST['pl_name'] ?? []) : [] as $i => $pn) {
             $pn = mb_substr(trim(preg_replace('/\s+/u', ' ', (string) $pn)), 0, 200);
             $pp = $num($_POST['pl_price'][$i] ?? '');
             if ($pn === '' && $pp === '') {
@@ -519,10 +546,22 @@ function sb_save()
             }
         }
         if (!$d['q_items'] && !$d['q_plans']) {
-            return ['ออกใบเสนอราคา', msg_box('กรุณาใส่รายการ หรือประมาณการค่าใช้จ่าย อย่างน้อย ๑ รายการ', false).sb_form($id, $type)[1]];
+            return [$qn, msg_box($type === 'invoice' ? 'กรุณาใส่รายการที่เรียกเก็บอย่างน้อย ๑ รายการ' : 'กรุณาใส่รายการ หรือประมาณการค่าใช้จ่าย อย่างน้อย ๑ รายการ', false).sb_form($id, $type)[1]];
         }
         if (trim($d['q_vendor']) === '') {
-            return ['ออกใบเสนอราคา', msg_box('กรุณาใส่ชื่อ/ที่อยู่ผู้เสนอราคา', false).sb_form($id, $type)[1]];
+            return [$qn, msg_box($type === 'invoice' ? 'กรุณาใส่ชื่อ/ที่อยู่ผู้ออกใบแจ้งหนี้' : 'กรุณาใส่ชื่อ/ที่อยู่ผู้เสนอราคา', false).sb_form($id, $type)[1]];
+        }
+        if ($type === 'invoice') {
+            $due = trim((string) ($_POST['inv_due'] ?? ''));
+            $d['inv_due'] = $due !== '' ? be_date_to_iso($due, '') : '';
+            if ($due !== '' && $d['inv_due'] === '') {
+                return [$qn, msg_box('รูปแบบวันที่กำหนดชำระไม่ถูกต้อง (วว/ดด/ปปปป)', false).sb_form($id, $type)[1]];
+            }
+            $d['inv_cust'] = function_exists('cust_get') && cust_get($d['inv_cust']) ? $d['inv_cust'] : '';
+            $d['inv_qr'] = !empty($_POST['inv_qr']) ? '1' : '';
+            if (trim($d['to']) === '') {
+                return [$qn, msg_box('กรุณาใส่ชื่อลูกค้า (ช่อง "เรียน") หรือเลือกลูกค้าจากรายชื่อ', false).sb_form($id, $type)[1]];
+            }
         }
     } elseif ($type !== 'contract' && trim($d['body']) === '') {
         return ['ออกหนังสือ', msg_box('กรุณาพิมพ์ข้อความของหนังสือ', false).sb_form($id, $type)[1]];
@@ -659,7 +698,7 @@ function sb_plans_print(array $plans): string
 }
 
 /** เลือกผู้สมัครเป็นคู่สัญญา (เติมข้อมูลฝ่ายที่สองให้) */
-function sb_ct_cust_sel(string $cur): string
+function sb_ct_cust_sel(string $cur, string $name = 'ct_cust'): string
 {
     $map = [];
     $opts = '<option value="">- ไม่เชื่อมกับผู้สมัคร (พิมพ์ข้อมูลเอง) -</option>';
@@ -668,11 +707,13 @@ function sb_ct_cust_sel(string $cur): string
         if (($c['status'] ?? '') !== 'active' && $id !== $cur) {
             continue;
         }
-        $b = trim(cust_label($c)."\n".trim((string) ($c['address'] ?? '')).(($c['taxid'] ?? '') !== '' ? "\nเลขประจำตัวผู้เสียภาษี/บัตรประชาชน ".$c['taxid'] : ''));
-        $map[$id] = [$b, (string) ($c['name'] ?? '')];
+        $tax = ($c['taxid'] ?? '') !== '' ? 'เลขประจำตัวผู้เสียภาษี/บัตรประชาชน '.$c['taxid'] : '';
+        $b = trim(cust_label($c)."\n".trim((string) ($c['address'] ?? '')).($tax !== '' ? "\n".$tax : ''));
+        $map[$id] = [$b, (string) ($c['name'] ?? ''), cust_label($c), trim(trim((string) ($c['address'] ?? ''))."\n".$tax)];
         $opts .= '<option value="'.h($id).'"'.($id === $cur ? ' selected' : '').'>'.h(cust_label($c)).'</option>';
     }
-    return '<select name="ct_cust" class="general radius grayborder" style="width:420px;height:25px" onchange="var m='.h(json_encode($map ?: new stdClass(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)).'[this.value],f=this.form;if(m){f.elements.ct_b.value=m[0];f.elements.ct_b_rep.value=m[1];}">'.$opts.'</select>';
+    $fill = $name === 'inv_cust' ? 'f.elements.to.value=m[2];f.elements.q_cust.value=m[3];' : 'f.elements.ct_b.value=m[0];f.elements.ct_b_rep.value=m[1];';
+    return '<select name="'.h($name).'" class="general radius grayborder" style="width:420px;height:25px" onchange="var m='.h(json_encode($map ?: new stdClass(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)).'[this.value],f=this.form;if(m){'.$fill.'}">'.$opts.'</select>';
 }
 
 /**
@@ -936,6 +977,75 @@ function sb_quote_print(array $d): string
         .($v('sign_pos') !== '' ? '<div>'.sb_lines($v('sign_pos')).'</div>' : '').'</div></div></div>';
 }
 
+/* ================================================================ ใบแจ้งหนี้ */
+
+/** ช่องทางการชำระเงินเริ่มต้น จากตั้งค่าบัญชีรับชำระเงิน */
+function sb_invoice_pay_default(): string
+{
+    if (!function_exists('pay_cfg')) {
+        return '';
+    }
+    $c = pay_cfg();
+    $l = [];
+    if (trim((string) $c['bank']) !== '' || trim((string) $c['acc_no']) !== '') {
+        $l[] = trim('โอนเข้าบัญชี'.($c['bank'] !== '' ? 'ธนาคาร'.preg_replace('/^ธนาคาร/u', '', (string) $c['bank']) : '').($c['branch'] !== '' ? ' สาขา'.preg_replace('/^สาขา/u', '', (string) $c['branch']) : ''));
+        $l[] = trim(($c['acc_name'] !== '' ? 'ชื่อบัญชี '.$c['acc_name'] : '').($c['acc_no'] !== '' ? ' เลขที่บัญชี '.$c['acc_no'] : ''));
+    }
+    if (trim((string) $c['promptpay']) !== '') {
+        $l[] = 'หรือสแกน QR พร้อมเพย์ ชื่อผู้รับเงิน '.pay_payee();
+    }
+    return implode("\n", array_filter($l, 'strlen'));
+}
+
+/** ตารางรายการ + ยอดรวม (ใช้ร่วม ใบแจ้งหนี้) */
+function sb_items_table(array $d): string
+{
+    $c = sb_quote_calc($d);
+    $tr = '';
+    foreach ($c['rows'] as [$no, $desc, $qty, $unit, $price, $amt]) {
+        $tr .= '<tr><td class="c">'.sb_t((string) $no).'</td><td>'.sb_t($desc).'</td><td class="r">'.sb_t($qty).'</td><td class="c">'.sb_t($unit).'</td><td class="r">'.sb_money($price).'</td><td class="r">'.sb_money($amt).'</td></tr>';
+    }
+    $m = (string) ($d['q_vat'] ?? '') ?: 'none';
+    $tot = '';
+    if ($m === 'excl') {
+        $tot .= '<tr><td colspan="5" class="r">รวมเป็นเงิน</td><td class="r">'.sb_money($c['sum']).'</td></tr>'
+            .'<tr><td colspan="5" class="r">ภาษีมูลค่าเพิ่ม '.sb_t('7').'%</td><td class="r">'.sb_money($c['vat']).'</td></tr>';
+    } elseif ($m === 'incl') {
+        $tot .= '<tr><td colspan="5" class="r">ราคาสินค้า/บริการ (ไม่รวมภาษีมูลค่าเพิ่ม)</td><td class="r">'.sb_money($c['base']).'</td></tr>'
+            .'<tr><td colspan="5" class="r">ภาษีมูลค่าเพิ่ม '.sb_t('7').'%</td><td class="r">'.sb_money($c['vat']).'</td></tr>';
+    }
+    $tot .= '<tr class="qtot"><td colspan="3" class="c">('.sb_bahttext($c['total']).')</td><td colspan="2" class="r b">รวมเป็นเงินทั้งสิ้น'.($m === 'incl' ? '<br><span style="font-weight:normal;font-size:13pt">(รวมภาษีมูลค่าเพิ่มแล้ว)</span>' : '').'</td><td class="r b">'.sb_money($c['total']).'</td></tr>';
+    return '<table class="qt"><thead><tr><th style="width:1.2cm">ลำดับ</th><th>รายการ</th><th style="width:1.7cm">จำนวน</th><th style="width:1.6cm">หน่วย</th><th style="width:2.5cm">ราคาต่อหน่วย<br>(บาท)</th><th style="width:2.7cm">จำนวนเงิน<br>(บาท)</th></tr></thead>'
+        .'<tbody>'.$tr.'</tbody><tfoot>'.$tot.'</tfoot></table>';
+}
+
+/** เนื้อหาใบแจ้งหนี้สำหรับพิมพ์ */
+function sb_invoice_print(array $d): string
+{
+    $v = fn($k) => (string) ($d[$k] ?? '');
+    $c = sb_quote_calc($d);
+    $lines = array_values(array_filter(array_map('trim', explode("\n", $v('q_vendor'))), 'strlen'));
+    $head = '<div class="qname">'.sb_t($lines[0] ?? '').'</div>'.(count($lines) > 1 ? '<div>'.implode('<br>', array_map('sb_t', array_slice($lines, 1))).'</div>' : '');
+    $no = $v('no') !== '' ? sb_t($v('no')) : '<span style="display:inline-block;width:3cm"></span>';
+    $pay = trim($v('inv_pay'));
+    $qr = $v('inv_qr') !== '' && function_exists('pay_cfg') && pay_cfg()['promptpay'] !== '' && $c['total'] > 0;
+    $payBox = ($pay !== '' || $qr) ? '<div class="ivpay">'.($qr ? '<div class="ivqr">'.pay_qr_html($c['total'], 'ivqr').'</div>' : '')
+        .'<div class="ivpt"><b>ช่องทางการชำระเงิน</b>'.($pay !== '' ? '<div>'.sb_lines($pay).'</div>' : '')
+        .($qr ? '<div style="color:#C00;font-weight:bold;margin-top:4pt">โปรดตรวจสอบชื่อผู้รับเงินในแอปธนาคารให้ตรงกับ “'.sb_t(pay_payee()).'” ก่อนยืนยันการโอน</div>' : '').'</div></div>' : '';
+    $sigName = $v('sign_name') !== '' ? sb_t($v('sign_name')) : '<span style="display:inline-block;width:5cm"></span>';
+    return '<div class="qhead"><img src="'.h(rpt_logo()).'" alt="" class="qlogo"/><div class="qorg">'.$head.'</div><div class="qtitle">ใบแจ้งหนี้</div></div>'
+        .'<div class="qinfo"><div class="qto">'.sb_row('เรียน', sb_t($v('to')).(trim($v('q_cust')) !== '' ? '<br>'.sb_lines($v('q_cust')) : '')).'</div>'
+        .'<div class="qno"><div>เลขที่ '.$no.'</div><div>วันที่ '.sb_date($v('date')).'</div>'.($v('inv_due') !== '' ? '<div><b>กำหนดชำระ '.sb_date($v('inv_due')).'</b></div>' : '').'</div></div>'
+        .($v('title') !== '' ? sb_row('เรื่อง', sb_t($v('title')), 'margin-top:6pt') : '')
+        .'<div class="p" style="margin-top:8pt">'.sb_t($lines[0] ?? '').' ขอแจ้งยอดค่าสินค้า/บริการที่ต้องชำระ ดังรายการต่อไปนี้</div>'
+        .sb_items_table($d)
+        .$payBox
+        .(trim($v('body')) !== '' ? '<div class="qcond">'.sb_row('หมายเหตุ', sb_lines($v('body'))).'</div>' : '')
+        .'<div class="sig"><div class="cl"><span class="ghost">ขอแสดงความนับถือ</span></div><div class="sw"><div class="si">'
+        .'<div style="height:1.4cm"></div><div>ลงชื่อ<span class="dl in" style="width:5cm;position:relative">'.(($su = sb_sign_url($d)) !== '' ? '<img class="sgimg sgn" src="'.h($su).'" alt="" style="bottom:-.15cm"/>' : '').'</span>ผู้แจ้งหนี้</div><div>('.$sigName.')</div>'
+        .($v('sign_pos') !== '' ? '<div>'.sb_lines($v('sign_pos')).'</div>' : '').'</div></div></div>';
+}
+
 /* ================================================================ พิมพ์หนังสือ (A4) */
 
 const SB_TH_DIGITS = ['0' => '๐', '1' => '๑', '2' => '๒', '3' => '๓', '4' => '๔', '5' => '๕', '6' => '๖', '7' => '๗', '8' => '๘', '9' => '๙'];
@@ -1102,6 +1212,9 @@ function sb_print_out(string $id, array $d, ?string $bar): void
         case 'quote':
             $body = sb_quote_print($d);
             break;
+        case 'invoice':
+            $body = sb_invoice_print($d);
+            break;
         case 'contract':
             $body = sb_contract_print($d);
             break;
@@ -1148,6 +1261,7 @@ function sb_print_out(string $id, array $d, ?string $bar): void
         .'.qhead{display:flex;align-items:flex-start;gap:.4cm;border-bottom:1.5px solid #000;padding-bottom:6pt}.qlogo{height:2.2cm}.qorg{flex:1;line-height:1.15}.qname{font-weight:bold;font-size:20pt}'
         .'.qtitle{font-weight:bold;font-size:26pt;white-space:nowrap;align-self:center}'
         .'.qinfo{display:flex;justify-content:space-between;gap:.6cm;margin-top:10pt}.qto{flex:1}.qno{white-space:nowrap}'
+        .'.ivpay{display:flex;gap:.5cm;align-items:center;margin-top:10pt;border:1px solid #000;padding:6pt 8pt;page-break-inside:avoid;break-inside:avoid;font-size:15pt}.ivqr{flex:0 0 5.2cm}.ivqr .ppqr{width:4.6cm!important;height:4.6cm!important}.ivqr div{font-size:12pt!important}.ivpt{flex:1;line-height:1.25}'
         .'.qt{width:100%;border-collapse:collapse;margin-top:8pt;font-size:15pt}.qt th,.qt td{border:1px solid #000;padding:1pt 5pt;vertical-align:top}.qt th{font-weight:bold;text-align:center;line-height:1.05;vertical-align:middle}'
         .'.qt .r{text-align:right;white-space:nowrap}.qt .c{text-align:center}.qt tr{break-inside:avoid}.qtot td{vertical-align:middle}'
         .'.qcond{margin-top:10pt}.qnote{font-size:14pt;margin-top:4pt}'

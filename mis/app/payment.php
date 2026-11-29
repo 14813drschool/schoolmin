@@ -272,6 +272,25 @@ function bill_from_contract(string $docId, array $d): int
     return $made;
 }
 
+/** สร้างยอดชำระจากใบแจ้งหนี้ (ยอดเดียว) — มีแล้วและยังไม่ชำระ: ปรับรายการ/ยอด/กำหนดชำระตามใบแจ้งหนี้ คืน 1 = สร้าง/ปรับ, 0 = ไม่ได้ทำ */
+function bill_from_invoice(string $docId, array $d): int
+{
+    $cid = (string) ($d['inv_cust'] ?? '');
+    $amt = function_exists('sb_quote_calc') ? sb_quote_calc($d)['total'] : 0;
+    if ($cid === '' || $amt <= 0 || !cust_get($cid)) {
+        return 0;
+    }
+    $id = 'iv'.$docId;
+    $old = bill_get($id);
+    if ($old && ($old['status'] ?? '') !== 'unpaid') {
+        return 0; // ชำระ/รอตรวจสลิปแล้ว ไม่แก้ยอด
+    }
+    $title = trim('ใบแจ้งหนี้'.(($d['no'] ?? '') !== '' ? ' เลขที่ '.$d['no'] : '').(($d['title'] ?? '') !== '' ? ' '.$d['title'] : ''));
+    bill_put($id, ['cid' => $cid, 'title' => $title, 'amount' => $amt, 'due' => (string) ($d['inv_due'] ?? ''), 'contract' => '', 'invoice' => $docId, 'status' => 'unpaid',
+        'created' => (string) ($old['created'] ?? date('Y-m-d H:i:s')), 'by' => (int) (me()['id'] ?? 0)]);
+    return 1;
+}
+
 /* ================================================================ สลิป / ใบเสร็จ */
 
 function slip_all(?string $owner = null): array

@@ -189,6 +189,12 @@ function adm_stu_settings(bool $post)
         foreach ($flags as $k => $x) {
             md_set('cfg', $k, '', '', !empty($_POST['f'][$k]) ? '1' : '0');
         }
+        foreach (['stu_close', 'cust_close'] as $k) {
+            md_set('cfg', $k, '', '', !empty($_POST['c'][$k]) ? '1' : '0');
+        }
+        md_set('cfg', 'cust_signup', '', '', !empty($_POST['c']['cust_signup']) ? '1' : '0');
+        $cm = trim(str_replace("\r", '', (string) ($_POST['close_msg'] ?? '')));
+        md_set('cfg', 'close_msg', '', '', $cm !== '' ? mb_substr($cm, 0, 600) : null);
         admin_done('stu_settings');
     }
     $off = st_menu_off();
@@ -205,7 +211,13 @@ function adm_stu_settings(bool $post)
     foreach ($flags as $k => [$l, $d]) {
         $fl .= '<label style="display:block;padding:3px 0"><input type="checkbox" name="f['.$k.']" value="1"'.(st_cfg($k, $d) === '1' ? ' checked' : '').'/> '.h($l).'</label>';
     }
-    return saved_msg().admin_form('เปิด/ปิดเมนูและการประเมินของระบบนักเรียน', a_url('stu_settings'), [['เมนูที่แสดงในระบบนักเรียน', $menus, false], ['การเปิดรับข้อมูล', $fl, false]], a_url('stu_portal'));
+    $cl = fn($k, $l, $on) => '<label style="display:block;padding:3px 0"><input type="checkbox" name="c['.$k.']" value="1"'.($on ? ' checked' : '').'/> '.$l.'</label>';
+    $close = $cl('stu_close', '<b style="color:#C0392B">ปิดหน้าระบบนักเรียน</b> (นักเรียนเข้าสู่ระบบไม่ได้ ขึ้นหน้า "กำลังปรับปรุงระบบ")', st_cfg('stu_close', '0') === '1')
+        .$cl('cust_close', '<b style="color:#C0392B">ปิดหน้าผู้สมัคร / ผู้ซื้อบริการ</b> (ผู้สมัครเข้าสู่ระบบและสมัครใหม่ไม่ได้)', st_cfg('cust_close', '0') === '1')
+        .$cl('cust_signup', 'แสดงปุ่ม "สมัครใช้บริการ" ที่หน้าเข้าสู่ระบบ', cust_signup_open())
+        .'<div class="gray_12" style="margin:6px 0 3px">ข้อความแจ้งในหน้าปิดปรับปรุง (เว้นว่าง = ข้อความมาตรฐาน)</div><textarea name="close_msg" class="general radius grayborder" style="width:640px;height:70px" maxlength="600" placeholder="ขออภัยในความไม่สะดวก ระบบจะเปิดให้ใช้งานอีกครั้งเร็ว ๆ นี้">'.h((string) md_get('cfg', 'close_msg')).'</textarea>'
+        .'<div class="gray_12" style="margin-top:3px">ปิดทั้งสองหน้า = หน้าเข้าสู่ระบบ /student/ ทั้งหน้าจะขึ้น "กำลังปรับปรุงระบบ" · ปิดหน้าเดียว = หน้าเข้าสู่ระบบยังเปิด แต่บัญชีประเภทที่ปิดเข้าใช้ไม่ได้</div>';
+    return saved_msg().admin_form('เปิด/ปิดเมนูและการประเมินของระบบนักเรียน', a_url('stu_settings'), [['ปิดปรับปรุงหน้าระบบ', $close, false], ['เมนูที่แสดงในระบบนักเรียน', $menus, false], ['การเปิดรับข้อมูล', $fl, false]], a_url('stu_portal'));
 }
 
 function adm_stu_evalq(bool $post)

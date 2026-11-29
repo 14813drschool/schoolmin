@@ -169,6 +169,13 @@ function cu_signup(): void
     $msg = '';
     $done = false;
     $d = [];
+    if (!cust_signup_open()) {
+        mis_headers();
+        echo st_doc('สมัครใช้บริการ | '.st_school(), '<nav class="nav dark"><div class="nin"><a class="brand" href="./">DRW-MIS</a></div></nav><header class="hero"><h1>Register</h1><hr></header>'
+            .'<main class="wrap"><div class="box"><div class="card"><h4 class="ttl"><i class="fa fa-user-plus"></i>สมัครใช้บริการ / ลงทะเบียนผู้สมัคร — '.h(st_school()).'</h4>'
+            .'<div class="msg no"><i class="fa fa-info-circle"></i> ขณะนี้ปิดรับสมัครผู้ใช้บริการใหม่ชั่วคราว — ผู้ที่มีบัญชีแล้วเข้าสู่ระบบได้ตามปกติ หรือติดต่อโรงเรียน</div><p><a class="btn" href="./">กลับหน้าเข้าสู่ระบบ</a></p></div></div></main>');
+        return;
+    }
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $ipk = substr(hash('sha256', (string) ($_SERVER['REMOTE_ADDR'] ?? '')), 0, 40);
         $hits = array_values(array_filter(json_decode((string) md_get('cust_rl', $ipk), true) ?: [], fn($t) => $t > time() - 3600));

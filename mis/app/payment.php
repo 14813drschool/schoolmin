@@ -934,8 +934,19 @@ function adm_slip_Receipt(bool $post)
     rc_output($s, '<button onclick="window.print()">🖨 พิมพ์ / บันทึกเป็น PDF</button><button onclick="history.length>1?history.back():window.close()">กลับ</button>');
 }
 
+/** เปิดรับสมัครผู้ซื้อบริการทางหน้าเข้าสู่ระบบหรือไม่ (ค่าเริ่มต้น = เปิด) */
+function cust_signup_open(): bool
+{
+    return md_get('cfg', 'cust_signup') !== '0';
+}
+
 function adm_cust(bool $post)
 {
+    // open=1|0 เปิด/ปิดปุ่มสมัครใช้บริการ (ชื่อพารามิเตอร์อยู่ในรายการที่ mis_csrf_guard ตรวจที่มาของคำขอ)
+    if (isset($_GET['open']) && in_array((string) $_GET['open'], ['0', '1'], true)) {
+        md_set('cfg', 'cust_signup', '', '', (string) $_GET['open']);
+        admin_done('cust', '&s='.rawurlencode((string) ($_GET['s'] ?? '')));
+    }
     // toggle=<สถานะ> (ชื่อพารามิเตอร์อยู่ในรายการที่ mis_csrf_guard ตรวจที่มาของคำขอ)
     if (isset($_GET['toggle'], $_GET['id']) && isset(CUST_STATUS[(string) $_GET['toggle']]) && ($c = cust_get((string) $_GET['id']))) {
         $c['status'] = (string) $_GET['toggle'];
@@ -968,6 +979,9 @@ function adm_cust(bool $post)
         $tabs .= '<a href="'.h(a_url('cust', '&s='.$k)).'" style="display:inline-block;margin-right:6px;padding:5px 12px;border-radius:4px;border:1px solid #9CD3F2;'.($k === $st ? 'background:#2E86C1;color:#fff' : 'background:#F2FAFF').'">'.h($l).'</a>';
     }
     return ['ผู้สมัคร / ผู้ซื้อบริการ', '<p style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">ผู้สมัครลงทะเบียนเองที่หน้าระบบนักเรียน (ลิงก์ "สมัครใช้บริการ") — อนุมัติแล้วเข้าระบบด้วยอีเมลหรือเบอร์โทร เห็นเฉพาะหน้าการเงิน สัญญา และใบเสร็จของตนเอง</p>'
+        .(cust_signup_open()
+            ? '<div style="width:983px;box-sizing:border-box;margin:0 auto 10px;text-align:left;padding:10px 14px;border:1px solid #A9DFBF;background:#EAFAF1;border-radius:4px"><b style="color:#1E8449">✓ ปุ่มสมัครใช้บริการ: เปิดอยู่</b> — ผู้สมัครใหม่กดสมัครได้ที่หน้าเข้าสู่ระบบนักเรียน &nbsp;<a href="'.h(a_url('cust', '&open=0&s='.$st)).'" onclick="return confirm(\'ปิดปุ่มสมัครใช้บริการ? ผู้สมัครใหม่จะสมัครไม่ได้ (ผู้ที่มีบัญชีแล้วยังเข้าระบบได้ตามปกติ)\')" style="display:inline-block;padding:4px 12px;border-radius:4px;background:#C0392B;color:#fff">ปิดปุ่มสมัคร</a></div>'
+            : '<div style="width:983px;box-sizing:border-box;margin:0 auto 10px;text-align:left;padding:10px 14px;border:1px solid #F5B7B1;background:#FDEDEC;border-radius:4px"><b style="color:#C0392B">✕ ปุ่มสมัครใช้บริการ: ปิดอยู่</b> — หน้าเข้าสู่ระบบไม่แสดงปุ่มสมัคร และหน้าสมัครจะแจ้งว่าปิดรับสมัคร &nbsp;<a href="'.h(a_url('cust', '&open=1&s='.$st)).'" style="display:inline-block;padding:4px 12px;border-radius:4px;background:#1E8449;color:#fff">เปิดปุ่มสมัคร</a></div>')
         .'<div style="width:983px;margin:0 auto 8px;text-align:left">'.$tabs.'</div>'
         .list_table('ผู้สมัคร / ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ชื่อ / หน่วยงาน', 'บริการที่สนใจ', 'สมัครเมื่อ', 'สถานะ', 'ค้างชำระ', ['', ' style="width:170px"']], $rows, $i.' ราย',
             btn('เพิ่มผู้ซื้อ / ผู้สมัคร', a_url('cust', '&func=Edit'), 'add')), head_btn('เพิ่ม', a_url('cust', '&func=Edit'), 'add')];

@@ -28,6 +28,15 @@ if ($p === 'logout') {
     redirect('./');
 }
 
+/* ---------------------------------------------------------------- ปิดปรับปรุง (ตั้งค่าที่ ระบบนักเรียน > ตั้งค่า) */
+$stOff = st_cfg('stu_close', '0') === '1';
+$cuOff = st_cfg('cust_close', '0') === '1';
+$offMsg = ' ปิดปรับปรุงชั่วคราว — ยังเข้าสู่ระบบไม่ได้ในขณะนี้';
+if ($stOff && $cuOff) {
+    st_closed_page('', (bool) me() || (bool) cust_session());
+    exit;
+}
+
 /* ---------------------------------------------------------------- เข้าสู่ระบบ */
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['login'])) {
     $user = trim((string) ($_POST['username'] ?? ''));
@@ -43,11 +52,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['login'])) {
         $s = q1('SELECT S.`id`, S.`id_card` sic, U.`id_card` uic, U.`active` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`student_id`=?', [$user]);
         $digits = preg_replace('/\D/', '', $pass);
         if ($s && (int) $s['active'] === 1 && strlen($digits) === 13 && in_array($digits, [preg_replace('/\D/', '', (string) $s['sic']), preg_replace('/\D/', '', (string) $s['uic'])], true)) {
-            $uid = (int) $s['id'];
+            if ($stOff) {
+                $err = 'ระบบนักเรียน'.$offMsg;
+            } else {
+                $uid = (int) $s['id'];
+            }
         } else {
             // 2) ชื่อผู้ใช้/รหัสผ่านของบัญชี (เฉพาะบัญชีนักเรียน)
             $found = \Index\Auth\Model::findUserByCredentials($user);
-            if ($found && q1('SELECT `id` FROM {student} WHERE `id`=?', [(int) $found->id])) {
+            if ($found && $stOff && q1('SELECT `id` FROM {student} WHERE `id`=?', [(int) $found->id])) {
+                $err = 'ระบบนักเรียน'.$offMsg;
+            } elseif ($found && q1('SELECT `id` FROM {student} WHERE `id`=?', [(int) $found->id])) {
                 $r = \Index\Auth\Model::authenticate($user, $pass, $ip, ['ip' => $ip, 'user_agent' => $ua, 'fingerprint' => hash('sha256', $ip.'|'.$ua)]);
                 if (!empty($r['success'])) {
                     mis_auth_cookie('auth_token', $r['token'], \Index\Auth\Model::TOKEN_EXPIRY);
@@ -62,8 +77,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['login'])) {
         }
     }
     // 3) ผู้สมัคร/ผู้ซื้อบริการ: อีเมลหรือเบอร์โทร + รหัสผ่าน (เฉพาะบัญชีที่โรงเรียนอนุมัติแล้ว)
-    if (!$uid && !empty($rate['allowed']) && $user !== '' && $pass !== '') {
+    if (!$uid && $err === '' && !empty($rate['allowed']) && $user !== '' && $pass !== '') {
         [$cu, $cuErr] = cust_check_login($user, $pass);
+        if ($cu && $cuOff) {
+            $cu = null;
+            $cuErr = 'ระบบผู้สมัคร / ผู้ซื้อบริการ'.$offMsg;
+        }
         if ($cu) {
             \Index\Auth\Model::recordLoginAttempt($user, $ip, true);
             cust_login((string) $cu['id']);
@@ -87,10 +106,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['login'])) {
 $me = me();
 if (!$me) {
     if ($p === 'signup') {
+        if ($cuOff) {
+            st_closed_page(' (ผู้สมัคร / ผู้ซื้อบริการ)');
+            exit;
+        }
         cu_signup();
         exit;
     }
     if ($cu = cust_session()) {
+        if ($cuOff) {
+            st_closed_page(' (ผู้สมัคร / ผู้ซื้อบริการ)', true);
+            exit;
+        }
         cu_portal($cu, $p);
         exit;
     }
@@ -99,6 +126,10 @@ if (!$me) {
 }
 if (!is_student($me)) {
     st_login_page('ไม่มีสิทธิ์เข้าใช้งานระบบ — หน้านี้สำหรับนักเรียนเท่านั้น', true);
+    exit;
+}
+if ($stOff) {
+    st_closed_page(' (ระบบนักเรียน)', true);
     exit;
 }
 

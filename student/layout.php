@@ -93,6 +93,14 @@ table.tt td{height:74px;text-align:center;font-size:13px;vertical-align:middle}t
 .lgbox .l1 img{width:130px;height:130px;object-fit:contain}.lgbox .l1 h3{font-size:30px;margin:10px 0 6px;font-weight:700;letter-spacing:2px}.lgbox .l1 p{margin:0;color:#444;font-size:14px}
 .lgbox .l2{padding:46px 40px}.lgbox .l2 h3{font-size:24px;margin:0 0 6px;text-align:center}.lgbox .l2 .sub{text-align:center;color:var(--mut);font-size:13px;margin-bottom:20px}
 .lgbox .l2 .in{height:44px;margin-bottom:14px}.lgbox .l2 .btn{width:100%;height:44px;font-size:16px}
+.lgbox .lgor{display:flex;align-items:center;gap:10px;margin:18px 0 10px;font-size:14px;color:var(--mut)}.lgbox .lgor:before,.lgbox .lgor:after{content:"";flex:1;border-top:1px solid var(--line)}
+.lgbox .l2 .btn.lgsign{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;font-size:17px;font-weight:700;background:var(--ok);border-color:#1e7e34;color:#fff;box-shadow:0 3px 0 #1e7e34;text-decoration:none}
+.lgbox .l2 .btn.lgsign:hover{filter:brightness(1.07)}.lgbox .l2 .btn.lgsign:focus-visible{outline:3px solid #9be7ad;outline-offset:2px}
+.lgbox .lgcap{margin-top:16px;font-size:15px;font-weight:700;color:#1d5f8a;text-align:center}.lgbox table.tb.lgtb{margin-top:6px}
+.cl-box{width:560px;max-width:100%;background:#fff;border-radius:8px;box-shadow:0 15px 50px rgba(0,0,0,.25);padding:36px 28px;text-align:center}
+.cl-box img{width:110px;height:110px;object-fit:contain}.cl-box .sc{font-size:20px;font-weight:700;margin:8px 0 2px}.cl-box .ad{color:var(--mut);font-size:14px}
+.cl-box .uc{margin:22px 0 6px;font-size:30px;font-weight:700;color:#d35400}.cl-box .en{font-size:18px;letter-spacing:6px;font-weight:700;color:#7f8c8d}
+.cl-box .ms{margin:16px auto 0;max-width:440px;font-size:15px;line-height:1.7;color:#333;white-space:pre-line}.cl-box .ft{margin-top:22px;font-size:14px}
 .lgbox .help{font-size:13px;color:var(--mut);margin-top:16px}.lgbox table.tb{margin-top:14px;font-size:12px}
 /* หน้า Loading (แบบต้นฉบับ: พื้นดำโปร่ง + แท่งคลื่น 5 แท่ง) */
 .ldr{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center}.ldr.on{display:flex}
@@ -192,23 +200,41 @@ function st_doc(string $title, string $body): string
 
 /* ================================================================ หน้าเข้าสู่ระบบ */
 
+/** หน้าแจ้งปิดปรับปรุง (แอดมินปิดหน้าระบบนักเรียน/ผู้สมัครที่ ระบบนักเรียน > ตั้งค่า) */
+function st_closed_page(string $who = '', bool $loggedIn = false): void
+{
+    mis_headers();
+    $msg = trim((string) md_get('cfg', 'close_msg'));
+    $phone = (string) cfg('phone');
+    echo st_doc('ปิดปรับปรุงระบบ | '.st_school(), '<div class="lg-bg"><div class="cl-box"><img src="'.h(school_logo_abs()).'" alt="logo">'
+        .'<div class="sc">'.h(st_school()).'</div><div class="ad">'.h(st_school_address()).($phone !== '' ? '<br>โทร. '.h($phone) : '').'</div>'
+        .'<div class="uc"><i class="fa fa-wrench"></i> กำลังปรับปรุงระบบ'.($who !== '' ? h($who) : '').'</div><div class="en">UNDER CONSTRUCTION</div>'
+        .'<div class="ms">'.h($msg !== '' ? $msg : 'ขออภัยในความไม่สะดวก ระบบจะเปิดให้ใช้งานอีกครั้งเร็ว ๆ นี้') .'</div>'
+        .'<div class="ft">'.($loggedIn ? '<a href="?p=logout"><i class="fa fa-sign-out"></i> ออกจากระบบ</a> &nbsp;|&nbsp; ' : '').'<a href="/mis/"><i class="fa fa-home"></i> กลับหน้าระบบสารสนเทศ</a></div></div></div>');
+}
+
 function st_login_page(string $err, bool $loggedOther = false): void
 {
     mis_headers();
-    $terms = '';
-    foreach (array_slice(array_reverse(md_rows('calendar')), 0, 3) as $r) {
-        $d = json_decode((string) $r['value'], true) ?: [];
-        $terms .= '<tr><td class="c">'.h(implode('/', array_reverse(explode('/', (string) $r['r1'])))).'</td><td class="c">'.(!empty($d['grade_date']) ? th_date($d['grade_date'], ' ') : '-').'</td><td class="c">'.(!empty($d['fail_date']) ? th_date($d['fail_date'], ' ') : '-').'</td></tr>';
-    }
+    // ตารางประกาศผล: แสดงเฉพาะภาคเรียนปัจจุบันที่แอดมินปักหมุดไว้ (เมนู ภาคเรียน)
+    $py = (int) cfg('academic_year', date('Y') + 543);
+    $pt = (int) cfg('term', 1);
+    $d = json_decode((string) md_get('calendar', $py.'/'.$pt), true) ?: [];
+    $terms = '<tr><td class="c">'.$pt.'/'.$py.'</td><td class="c">'.(!empty($d['grade_date']) ? th_date($d['grade_date'], ' ') : '-').'</td><td class="c">'.(!empty($d['fail_date']) ? th_date($d['fail_date'], ' ') : '-').'</td></tr>';
+    $stOff = st_cfg('stu_close', '0') === '1';
+    $cuOff = st_cfg('cust_close', '0') === '1';
+    $offNote = $stOff || $cuOff ? '<div class="msg no" style="margin-bottom:14px"><i class="fa fa-wrench"></i> '.($stOff ? 'ระบบนักเรียน' : 'ระบบผู้สมัคร / ผู้ซื้อบริการ').' ปิดปรับปรุงชั่วคราว</div>' : '';
     $phone = (string) cfg('phone');
     $body = '<div class="lg-bg"><div class="lgbox"><div class="l1"><img src="'.h(school_logo_abs()).'" alt="logo"><h3>Welcome</h3><p><b>'.h(st_school()).'</b><br>'.h(st_school_address()).($phone !== '' ? '<br>โทร. '.h($phone) : '').'</p></div>'
         .'<div class="l2"><form method="post" action="./"><h3>Student System Login</h3><div class="sub">ระบบนักเรียน '.h(st_school()).'</div>'
-        .($err !== '' ? '<div class="msg no">'.h($err).($loggedOther ? ' (<a href="?p=logout">ออกจากระบบบัญชีนี้</a>)' : '').'</div>' : '')
+        .$offNote.($err !== '' ? '<div class="msg no">'.h($err).($loggedOther ? ' (<a href="?p=logout">ออกจากระบบบัญชีนี้</a>)' : '').'</div>' : '')
         .'<input type="hidden" name="login" value="1"><input class="in" name="username" placeholder="รหัสประจำตัวนักเรียน / อีเมลผู้สมัคร *" autocomplete="username" required>'
         .'<input class="in" type="password" name="password" placeholder="รหัสบัตรประชาชนนักเรียน / รหัสผ่านผู้สมัคร *" autocomplete="current-password" required>'
         .'<button class="btn" type="submit"><i class="fa fa-sign-in"></i> Enter Login</button></form>'
-        .'<div class="help">ชื่อผู้ใช้ = เลขประจำตัวนักเรียน, รหัสผ่าน = เลขประจำตัวประชาชน 13 หลัก<br>ผู้สมัคร/ผู้ซื้อบริการ: ใช้อีเมลหรือเบอร์โทรที่สมัครไว้ — <a href="?p=signup"><b>สมัครใช้บริการ</b></a><br><a href="/mis/"><i class="fa fa-home"></i> กลับหน้าระบบสารสนเทศ</a></div>'
-        .($terms ? '<table class="tb"><tr><th>ภาคเรียน</th><th>ประกาศผลการเรียน</th><th>ประกาศผลสอบไม่ผ่าน</th></tr>'.$terms.'</table>' : '')
+        .(cust_signup_open() && !$cuOff ? '<div class="lgor"><span>ยังไม่มีบัญชีผู้สมัคร?</span></div><a class="btn lgsign" href="?p=signup"><i class="fa fa-user-plus"></i> สมัครใช้บริการ / ลงทะเบียนผู้สมัคร</a>' : '')
+        .'<div class="help">ชื่อผู้ใช้ = เลขประจำตัวนักเรียน, รหัสผ่าน = เลขประจำตัวประชาชน 13 หลัก<br>ผู้สมัคร/ผู้ซื้อบริการ: ใช้อีเมลหรือเบอร์โทรที่สมัครไว้<br><a href="/mis/"><i class="fa fa-home"></i> กลับหน้าระบบสารสนเทศ</a></div>'
+        .'<div class="lgcap"><i class="fa fa-bullhorn"></i> ตารางประกาศผลการเรียน ภาคเรียนที่ '.$pt.' ปีการศึกษา '.$py.'</div>'
+        .($terms ? '<table class="tb lgtb"><tr><th>ภาคเรียน</th><th>ประกาศผลการเรียน</th><th>ประกาศผลสอบไม่ผ่าน</th></tr>'.$terms.'</table>' : '')
         .'</div></div></div>';
     echo st_doc('Student System | '.st_school(), $body);
 }

@@ -27,11 +27,11 @@ function tt_tint(int $day, float $white = 0.86): string
 }
 
 /** ชื่อครูแบบในตารางเรียน: ครู + ชื่อต้น (ไม่มีคำนำหน้า/นามสกุล) */
-function tt_teacher_label(string $n): string
+function tt_teacher_label(string $n, string $pre = 'ครู'): string
 {
     $n = trim(preg_replace('/^(ครู|นางสาว|นาง|นาย|ว่าที่\s*ร(้อย)?\.?\s*ต(รี)?\.?|ดร\.|Mr\.|Mrs\.|Ms\.|Miss)\s*/u', '', trim($n)));
     $first = preg_split('/\s+/u', $n)[0] ?? '';
-    return $first !== '' ? 'ครู'.$first : '';
+    return $first !== '' ? $pre.$first : '';
 }
 const TT_FREE_COLOR = '#FFF6D5';
 const TT_COLORS = ['#E8F6F3', '#FEF5E7', '#EBF5FB', '#F5EEF8', '#FDEDEC', '#EAFAF1', '#FEF9E7', '#EBEDEF', '#F4ECF7', '#E8F8F5', '#FDF2E9', '#EAF2F8', '#F9EBEA', '#E9F7EF', '#FCF3CF', '#D6EAF8'];
@@ -302,12 +302,12 @@ function tt_course_of(?array $e, int $room = 0): ?array
 }
 
 /** ชื่อครูสำหรับแสดงในช่อง: รายวิชาจริง = ครู+ชื่อ, พิมพ์เอง = ตามที่พิมพ์ */
-function tt_tlabel(?array $c): string
+function tt_tlabel(?array $c, string $pre = 'ครู'): string
 {
     if (!$c) {
         return '';
     }
-    return !empty($c['free']) ? (string) $c['teacher'] : tt_teacher_label((string) ($c['teacher'] ?? ''));
+    return !empty($c['free']) ? (string) $c['teacher'] : tt_teacher_label((string) ($c['teacher'] ?? ''), $pre);
 }
 
 /** คีย์เทียบ "วิชาเดียวกัน" (เรียนรวม) */
@@ -1174,7 +1174,7 @@ function tt_print_out(string $kind, array $ids): void
                         return '';
                     }
                     $c = tt_course_of($e, $id) ?? [];
-                    return tt_print_cell([['cd', h($c['course_code'] ?? '')], ['nm', h($c['course_name'] ?? '')], ['tc', h(tt_tlabel($c))], ['vn', h($vs[$e['v']] ?? '')]]);
+                    return tt_print_cell([['cd', h($c['course_code'] ?? '')], ['nm', h($c['course_name'] ?? '')], ['tc', h(tt_tlabel($c, 'อ.'))], ['vn', h($vs[$e['v']] ?? '')]]);
                 }, tt_print_summary($sum, 'ครูผู้สอน'));
         } elseif ($kind === 'teacher') {
             $id = (int) $id;
@@ -1208,7 +1208,7 @@ function tt_print_out(string $kind, array $ids): void
                     $list[] = [$x[2], $x[0]];
                 }
             }
-            $sum = $summ($list, fn($c, $r) => room_short((int) $r).' · '.tt_tlabel($c));
+            $sum = $summ($list, fn($c, $r) => room_short((int) $r).' · '.tt_tlabel($c, 'อ.'));
             $pages .= tt_print_page('ตารางการใช้ '.$vs[$id], '', function ($slot) use ($grid) {
                 $es = $grid[$slot] ?? [];
                 if (!$es) {
@@ -1216,7 +1216,7 @@ function tt_print_out(string $kind, array $ids): void
                 }
                 $c = tt_course_of($es[0][2], $es[0][0]) ?? [];
                 return tt_print_cell([['cd', h($c['course_code'] ?? '')], ['nm', h($c['course_name'] ?? '')], ['tc', h(implode(', ', array_map(fn($x) => room_short($x[0]), $es)))],
-                    ['vn', h(tt_tlabel($c))]]);
+                    ['vn', h(tt_tlabel($c, 'อ.'))]]);
             }, tt_print_summary($sum, 'ห้อง / ครูผู้สอน'));
         }
     }

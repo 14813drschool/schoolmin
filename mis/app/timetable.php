@@ -566,6 +566,9 @@ function adm_timetable(bool $post)
             tt_room_backup($id);
         }
         $msgs = $view === 'room' ? tt_save_room($id) : tt_save_teacher($id);
+        if ($view === 'room') {
+            $msgs = array_merge($msgs, tt_save_course_teachers($id));
+        }
         if (!$msgs && !isset($_GET['ajax'])) {
             redirect(a_url('timetable', '&view='.$view.'&id='.$id.'&msg=saved'));
         }
@@ -618,9 +621,16 @@ function adm_timetable(bool $post)
                 $free[$k] = [$e['x'], ($free[$k][1] ?? 0) + 1];
             }
         }
+        $ppl = personnel_options();
         foreach ($mine as $cid => $c) {
             $need = tt_need($c);
-            $summary .= '<tr data-c="'.$cid.'"><td><span class="dot" style="background:'.tt_color($cid).'"></span><b>'.h($c['course_code']).'</b> '.h($c['course_name']).'</td><td>'.h($c['teacher'] ?? '-').'</td>'
+            $tid = (int) ($c['teacher_id'] ?? 0);
+            $to = '<option value="0"'.($tid ? '' : ' selected').'>- ไม่ระบุครู -</option>';
+            foreach ($ppl + ($tid && !isset($ppl[$tid]) ? [$tid => (string) ($c['teacher'] ?? $tid)] : []) as $pid => $pn) {
+                $to .= '<option value="'.(int) $pid.'"'.((int) $pid === $tid ? ' selected' : '').'>'.h((string) $pn).'</option>';
+            }
+            $tsel = '<select name="ct['.$cid.']" form="ttf" class="tt-ct" data-c="'.$cid.'" title="เปลี่ยนครูผู้สอนของรายวิชานี้ (มีผลทุกห้องที่เรียนวิชานี้) แล้วกดบันทึกตาราง">'.$to.'</select>';
+            $summary .= '<tr data-c="'.$cid.'"><td><span class="dot" style="background:'.tt_color($cid).'"></span><b>'.h($c['course_code']).'</b> '.h($c['course_name']).'</td><td>'.$tsel.'</td>'
                 .'<td class="c need">'.$need.'</td><td class="c cnt">'.($placed[$cid] ?? 0).'</td></tr>';
         }
         // ครู/สถานที่ที่ไม่ว่าง (จากห้องอื่น) เพื่อปิดตัวเลือกที่ชน
@@ -919,6 +929,50 @@ function tt_room_tools(int $room): string
         .'</div></details>';
 }
 
+/** เปลี่ยนครูผู้สอนของรายวิชา (จากตารางสรุปรายวิชาหน้าจัดตาราง) — ตรวจไม่ให้ครูคนใหม่สอนซ้อนในคาบที่วิชานี้ลงไว้ */
+function tt_save_course_teachers(int $room): array
+{
+    $bad = [];
+    $ppl = personnel_options();
+    $all = tt_all();
+    $cs = tt_courses();
+    foreach ((array) ($_POST['ct'] ?? []) as $cid => $tid) {
+        $cid = (int) $cid;
+        $tid = (int) $tid;
+        $c = tt_room_courses($room)[$cid] ?? null;
+        if (!$c || $tid === (int) ($c['teacher_id'] ?? 0) || ($tid && !isset($ppl[$tid]))) {
+            continue;
+        }
+        $why = '';
+        if ($tid) {
+            foreach ($all as $r => $slots) {
+                foreach ($slots as $slot => $e) {
+                    if (!empty($e['x']) || $e['c'] !== $cid) {
+                        continue;
+                    }
+                    foreach ($all as $r2 => $s2) {
+                        $o = $s2[$slot] ?? null;
+                        if (!$o || $r2 === $r || (empty($o['x']) && $o['c'] === $cid)) {
+                            continue;
+                        }
+                        $oc = tt_course_of($o) ?? [];
+                        if ((int) ($oc['teacher_id'] ?? 0) === $tid) {
+                            $why = tt_slot_text((string) $slot).' ครูคนนี้สอน '.(($oc['course_code'] ?? '') ?: ($oc['course_name'] ?? '')).' ห้อง '.room_short($r2).' อยู่แล้ว';
+                            break 3;
+                        }
+                    }
+                }
+            }
+        }
+        if ($why !== '') {
+            $bad[] = 'เปลี่ยนครูวิชา '.$c['course_code'].' ไม่ได้: '.$why;
+            continue;
+        }
+        q('UPDATE {course} SET `teacher_id`=? WHERE `id`=?', [$tid, $cid]);
+    }
+    return $bad;
+}
+
 /** ตัวเลือกห้อง/สถานที่ของช่อง */
 function tt_venue_select(string $slot, string $cur, int $room, int $cid): string
 {
@@ -1061,6 +1115,7 @@ function tt_css(): string
         .'.tt-t{font-size:10px;color:#1F618D;line-height:1.2;min-height:0;margin:-1px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tt-v{color:#555;height:20px;font-size:10px}.tt-note{font-size:10px;color:#1F618D}'
         .'.tt-x input{width:100%;box-sizing:border-box;font-size:11px;height:20px;margin-bottom:2px;border:1px solid #d4ac0d;border-radius:3px;padding:0 3px;background:#fff}.tt-x .k{width:38%}.tt-x .t{width:60%;margin-left:2%}'
         .'.tt-tools{background:#fff;border:1px solid #ddd;border-radius:4px;margin-bottom:8px;font-size:13px}.tt-tools summary{padding:7px 10px;cursor:pointer;color:#1F618D}.tt-tools .in{padding:4px 12px 10px}.tt-tools textarea{width:100%;box-sizing:border-box;height:150px;font-size:12px;font-family:monospace}.tt-tools fieldset{border:1px solid #e5e7e9;border-radius:4px;margin:6px 0;padding:6px 10px}'
+        .'.tt-ct{max-width:170px;font-size:12px;height:22px}'
         .'.tt-bar{text-align:right;padding:8px 0}.tt-sum{background:#fff;border:1px solid #ddd;border-radius:4px;margin-top:6px}.tt-sh{background:#EAF2F8;padding:6px 8px;font-weight:bold}'
         .'.tt-sum table{width:100%;border-collapse:collapse;font-size:13px}.tt-sum th{background:#f4f6f7;font-size:12px;padding:4px;border-bottom:1px solid #ddd}.tt-sum td{padding:4px 6px;border-bottom:1px solid #eee}.tt-sum .c{text-align:center}'
         .'.tt-sum tr.bad .cnt{color:#c0392b;font-weight:bold}.tt-sum tr.ok .cnt{color:#1e8449;font-weight:bold}.dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;border:1px solid #bbb;vertical-align:-1px}'
@@ -1073,7 +1128,8 @@ function tt_js(): string
     return '<script>(function(){var f=document.getElementById("ttf");if(!f)return;function upd(){var n={};f.querySelectorAll(".tt-s").forEach(function(s){var o=s.options[s.selectedIndex];s.parentNode.style.background=s.value?(o.getAttribute("data-col")||""):"";var tl=s.parentNode.querySelector(".tt-t");if(tl)tl.textContent=s.value&&s.value!=="x"?(o.getAttribute("data-t")||""):"";var bx=s.parentNode.querySelector(".tt-x");if(bx)bx.style.display=s.value==="x"?"":"none";if(s.value&&s.value!=="x")n[s.value]=(n[s.value]||0)+1;});'
         .'document.querySelectorAll(".tt-sum tr[data-c]").forEach(function(r){var c=n[r.getAttribute("data-c")]||0,need=+r.querySelector(".need").textContent;r.querySelector(".cnt").textContent=c;r.className=c===need?"ok":"bad";});}'
         .'f.addEventListener("change",upd);upd();var dirty=false;f.addEventListener("change",function(){dirty=true;});f.addEventListener("submit",function(){dirty=false;});window.addEventListener("beforeunload",function(e){if(dirty){e.preventDefault();e.returnValue="";}});'
-        .'document.querySelectorAll("#ttf a#pinkgreenbtns").forEach(function(a){a.addEventListener("click",function(){dirty=false;});});})();</script>';
+        .'document.querySelectorAll("#ttf a#pinkgreenbtns").forEach(function(a){a.addEventListener("click",function(){dirty=false;});});'
+        .'document.querySelectorAll("select.tt-ct").forEach(function(t){t.addEventListener("change",function(){var c=t.getAttribute("data-c"),nm=t.value!=="0"?t.options[t.selectedIndex].text.replace(/^(นาย|นางสาว|นาง|ว่าที่ร้อยตรี|ดร\\.)\\s*/,""):"";f.querySelectorAll(".tt-s option[value=\\""+c+"\\"]").forEach(function(o){o.setAttribute("data-t",nm);});f.dispatchEvent(new Event("change"));});});})();</script>';
 }
 
 /* ================================================================ พิมพ์ (A4 แนวนอน) */

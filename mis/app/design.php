@@ -515,7 +515,7 @@ function auto_grade(bool $any, bool $missing, ?float $total, ?float $attPct, boo
 
 function rows_task_study_record_Record()
 {
-    $c = att_course() ?? redirect('?module=task&option=study_record');
+    $c = att_course(true) ?? redirect('?module=task&option=study_record');
     $room = (int) ($_GET['RoomNum'] ?? 0);
     [$rw] = score_ratio();
     $units = d_units($c);
@@ -720,7 +720,8 @@ function rows_task_study_record_Record()
 
 function act_task_study_record_SaveRecord(): void
 {
-    $c = att_course();
+    $c = att_course(true);
+    $hr = $c ? advisor_room_lock($c) : 0;
     $tab = preg_replace('/[^a-z0-9]/', '', (string) ($_POST['tab'] ?? ''));
     if ($c && !record_locked($c, (int) ($_GET['RoomNum'] ?? 0))) {
         $units = d_units($c);
@@ -735,7 +736,7 @@ function act_task_study_record_SaveRecord(): void
         }
         foreach ((array) ($_POST['fin'] ?? []) as $gid => $fv) {
             $gid = (int) $gid;
-            $row = q1('SELECT `student_id` FROM {grade} WHERE `id`=? AND `course_id`=?', [$gid, (int) $c['id']]);
+            $row = q1('SELECT `student_id` FROM {grade} WHERE `id`=? AND `course_id`=?'.($hr ? ' AND `room`='.$hr : ''), [$gid, (int) $c['id']]);
             if (!$row) {
                 continue;
             }
@@ -801,11 +802,12 @@ function fix_grade(float $score, string $old, bool $special): string
 /** บันทึกคะแนนสอบแก้ไข (ป๊อปอัปในแท็บสรุป) */
 function act_task_study_record_SaveFix(): void
 {
-    $c = att_course();
+    $c = att_course(true);
+    $hr = $c ? advisor_room_lock($c) : 0;
     $room = (int) ($_GET['RoomNum'] ?? 0);
     $gid = (int) ($_POST['gid'] ?? 0);
     if ($c && !record_locked($c, $room)) {
-        $row = q1('SELECT `student_id`, `grade` FROM {grade} WHERE `id`=? AND `course_id`=?', [$gid, (int) $c['id']]);
+        $row = q1('SELECT `student_id`, `grade` FROM {grade} WHERE `id`=? AND `course_id`=?'.($hr ? ' AND `room`='.$hr : ''), [$gid, (int) $c['id']]);
         $yt = (int) $c['year'].'/'.(int) $c['term'];
         $fix = json_decode((string) md_get('remedial', 'g'.$gid, $yt), true) ?: [];
         $old = (string) ($fix['old'] ?? ($row['grade'] ?? ''));

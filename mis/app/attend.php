@@ -377,6 +377,32 @@ function act_advisor_of(array $c, int $room): bool
     return (int) $c['type'] === 9 && $room > 0 && $room === my_advisor_room();
 }
 
+/** ครูประจำชั้นบันทึกคะแนนรายวิชา (ไม่ใช่กิจกรรม) ของนักเรียนห้องที่ประจำชั้นได้ทุกวิชา (เฉพาะนักเรียนห้องนั้น) */
+function advisor_subject_of(array $c, int $room): bool
+{
+    return (int) $c['type'] !== 9 && $room > 0 && $room === my_advisor_room()
+        && q1('SELECT `id` FROM {grade} WHERE `course_id`=? AND `room`=? LIMIT 1', [(int) $c['id'], $room]) !== null;
+}
+
+/** ห้องที่ต้องจำกัดเมื่อเข้าบันทึกคะแนนในฐานะครูประจำชั้น (0 = ไม่จำกัด: ครูประจำวิชา/ผู้ดูแล) */
+function advisor_room_lock(array $c): int
+{
+    $room = (int) ($_GET['RoomNum'] ?? 0);
+    return !is_manager() && (int) $c['teacher_id'] !== (int) me()['id'] && advisor_subject_of($c, $room) ? $room : 0;
+}
+
+/** รายวิชา (ไม่ใช่กิจกรรม) ที่นักเรียนห้องที่เป็นครูประจำชั้นลงทะเบียน (ภาคเรียนที่เลือกดู) */
+function advisor_subjects(): array
+{
+    $room = my_advisor_room();
+    if (!$room) {
+        return [];
+    }
+    [$y, $t] = term();
+    return q('SELECT C.*, U.`name` teacher, COUNT(G.`id`) n, SUM(G.`grade` IS NOT NULL AND G.`grade`<>\'\') d FROM {course} C JOIN {grade} G ON G.`course_id`=C.`id` AND G.`room`=? LEFT JOIN {user} U ON U.`id`=C.`teacher_id`'
+        .' WHERE C.`type`<>9 AND C.`year`=? AND C.`term`=? GROUP BY C.`id` ORDER BY C.`type`, C.`course_code`', [$room, $y, $t]);
+}
+
 /** กิจกรรมพัฒนาผู้เรียนที่ลงทะเบียนให้ห้องที่เป็นครูประจำชั้น (ภาคเรียนที่เลือกดู) */
 function advisor_activities(): array
 {

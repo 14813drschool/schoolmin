@@ -501,13 +501,14 @@ function act_task_respons_student_AssignDuty(): void
 
 /* ---------------------------------------------------------------- บันทึกเวลาเรียน (รายห้อง) */
 
-function att_course(): ?array
+function att_course(bool $homeroom = false): ?array
 {
     $c = q1('SELECT C.*, U.`name` teacher FROM {course} C LEFT JOIN {user} U ON U.`id`=C.`teacher_id` WHERE C.`id`=?', [(int) ($_GET['SubjectNum'] ?? 0)]);
     if (!$c) {
         return null;
     }
-    if (!is_manager() && (int) $c['teacher_id'] !== (int) me()['id'] && !act_advisor_of($c, (int) ($_GET['RoomNum'] ?? 0))) {
+    // $homeroom = หน้าบันทึกคะแนน: ครูประจำชั้นบันทึกได้ทุกวิชาของห้องตนเอง
+    if (!is_manager() && (int) $c['teacher_id'] !== (int) me()['id'] && !act_advisor_of($c, (int) ($_GET['RoomNum'] ?? 0)) && !($homeroom && advisor_subject_of($c, (int) ($_GET['RoomNum'] ?? 0)))) {
         return null;
     }
     return $c;

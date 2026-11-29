@@ -29,7 +29,7 @@ function tt_tint(int $day, float $white = 0.86): string
 /** ชื่อครูแบบในตารางเรียน: ครู + ชื่อต้น (ไม่มีคำนำหน้า/นามสกุล) */
 function tt_teacher_label(string $n, string $pre = 'ครู'): string
 {
-    $n = trim(preg_replace('/^(ครู|นางสาว|นาง|นาย|ว่าที่\s*ร(้อย)?\.?\s*ต(รี)?\.?|ดร\.|Mr\.|Mrs\.|Ms\.|Miss)\s*/u', '', trim($n)));
+    $n = trim(preg_replace('/^(ครู|อาจารย์|อ\.|นางสาว|นาง|นาย|ว่าที่\s*ร(้อย)?\.?\s*ต(รี)?\.?|ดร\.|Mr\.|Mrs\.|Ms\.|Miss)\s*/u', '', trim($n)));
     $first = preg_split('/\s+/u', $n)[0] ?? '';
     return $first !== '' ? $pre.$first : '';
 }
@@ -336,7 +336,31 @@ function tt_courses(): array
             }
         }
     }
-    return $c += courses_by_id($miss);
+    $c += courses_by_id($miss);
+    // ชื่อครูที่กำหนดเองในหน้าจัดตาราง (ใช้แสดงในตารางเท่านั้น ไม่เปลี่ยนครูผู้รับผิดชอบรายวิชาในระบบ)
+    foreach (tt_tnames() as $cid => $o) {
+        if (isset($c[$cid])) {
+            $c[$cid]['teacher_sys'] = (string) ($c[$cid]['teacher'] ?? '');
+            $c[$cid]['tt_u'] = (string) ($o['u'] ?? '');
+            if ((string) ($o['n'] ?? '') !== '') {
+                $c[$cid]['teacher'] = (string) $o['n'];
+            }
+        }
+    }
+    return $c;
+}
+
+/** ชื่อครูประจำวิชาที่กำหนดเองสำหรับตาราง [course_id => ['n' => ชื่อ, 'u' => userid (พิมพ์อะไรก็ได้/เว้นว่าง)]] */
+function tt_tnames(): array
+{
+    static $o = null;
+    if ($o === null) {
+        $o = [];
+        foreach (md_rows('tt_tname') as $r) {
+            $o[(int) $r['r1']] = json_decode((string) $r['value'], true) ?: [];
+        }
+    }
+    return $o;
 }
 
 /** รายวิชาของห้อง: ลงทะเบียนในห้องนี้ หรือ วิชาของชั้นนี้ที่ยังไม่มีการลงทะเบียน */
@@ -624,12 +648,10 @@ function adm_timetable(bool $post)
         $ppl = personnel_options();
         foreach ($mine as $cid => $c) {
             $need = tt_need($c);
-            $tid = (int) ($c['teacher_id'] ?? 0);
-            $to = '<option value="0"'.($tid ? '' : ' selected').'>- ไม่ระบุครู -</option>';
-            foreach ($ppl + ($tid && !isset($ppl[$tid]) ? [$tid => (string) ($c['teacher'] ?? $tid)] : []) as $pid => $pn) {
-                $to .= '<option value="'.(int) $pid.'"'.((int) $pid === $tid ? ' selected' : '').'>'.h((string) $pn).'</option>';
-            }
-            $tsel = '<select name="ct['.$cid.']" form="ttf" class="tt-ct" data-c="'.$cid.'" title="เปลี่ยนครูผู้สอนของรายวิชานี้ (มีผลทุกห้องที่เรียนวิชานี้) แล้วกดบันทึกตาราง">'.$to.'</select>';
+            $sys = (string) ($c['teacher_sys'] ?? $c['teacher'] ?? '');
+            $tsel = '<input name="ctn['.$cid.']" form="ttf" class="tt-ct" data-c="'.$cid.'" value="'.h((string) ($c['teacher'] ?? '')).'" list="ttppl" maxlength="80" placeholder="ชื่อครูประจำวิชา" title="ชื่อครูที่แสดงในตาราง พิมพ์เองได้ (ไม่เปลี่ยนครูผู้รับผิดชอบ/ผู้กรอกคะแนนในระบบ) แล้วกดบันทึกตาราง"/>'
+                .'<input name="ctu['.$cid.']" form="ttf" class="tt-cu" value="'.h((string) ($c['tt_u'] ?? '')).'" maxlength="40" placeholder="userid" title="userid (ใส่อะไรก็ได้ หรือเว้นว่าง)"/>'
+                .(isset($c['teacher_sys']) ? '<div class="gray_12" style="font-size:11px">ผู้รับผิดชอบในระบบ: '.h($sys !== '' ? $sys : '-').'</div>' : '');
             $summary .= '<tr data-c="'.$cid.'"><td><span class="dot" style="background:'.tt_color($cid).'"></span><b>'.h($c['course_code']).'</b> '.h($c['course_name']).'</td><td>'.$tsel.'</td>'
                 .'<td class="c need">'.$need.'</td><td class="c cnt">'.($placed[$cid] ?? 0).'</td></tr>';
         }
@@ -929,48 +951,25 @@ function tt_room_tools(int $room): string
         .'</div></details>';
 }
 
-/** เปลี่ยนครูผู้สอนของรายวิชา (จากตารางสรุปรายวิชาหน้าจัดตาราง) — ตรวจไม่ให้ครูคนใหม่สอนซ้อนในคาบที่วิชานี้ลงไว้ */
+/** ชื่อครูประจำวิชาที่แสดงในตาราง (จากตารางสรุปรายวิชาหน้าจัดตาราง) — กำหนดเองได้อิสระ ไม่แก้ครูผู้รับผิดชอบรายวิชาในระบบ */
 function tt_save_course_teachers(int $room): array
 {
-    $bad = [];
-    $ppl = personnel_options();
-    $all = tt_all();
-    $cs = tt_courses();
-    foreach ((array) ($_POST['ct'] ?? []) as $cid => $tid) {
+    $mine = tt_room_courses($room);
+    $cur = tt_tnames();
+    foreach ((array) ($_POST['ctn'] ?? []) as $cid => $n) {
         $cid = (int) $cid;
-        $tid = (int) $tid;
-        $c = tt_room_courses($room)[$cid] ?? null;
-        if (!$c || $tid === (int) ($c['teacher_id'] ?? 0) || ($tid && !isset($ppl[$tid]))) {
+        if (!isset($mine[$cid])) {
             continue;
         }
-        $why = '';
-        if ($tid) {
-            foreach ($all as $r => $slots) {
-                foreach ($slots as $slot => $e) {
-                    if (!empty($e['x']) || $e['c'] !== $cid) {
-                        continue;
-                    }
-                    foreach ($all as $r2 => $s2) {
-                        $o = $s2[$slot] ?? null;
-                        if (!$o || $r2 === $r || (empty($o['x']) && $o['c'] === $cid)) {
-                            continue;
-                        }
-                        $oc = tt_course_of($o) ?? [];
-                        if ((int) ($oc['teacher_id'] ?? 0) === $tid) {
-                            $why = tt_slot_text((string) $slot).' ครูคนนี้สอน '.(($oc['course_code'] ?? '') ?: ($oc['course_name'] ?? '')).' ห้อง '.room_short($r2).' อยู่แล้ว';
-                            break 3;
-                        }
-                    }
-                }
-            }
+        $n = mb_substr(trim(preg_replace('/\s+/u', ' ', (string) $n)), 0, 80);
+        $u = mb_substr(trim((string) ($_POST['ctu'][$cid] ?? '')), 0, 40);
+        $sys = (string) ($mine[$cid]['teacher_sys'] ?? $mine[$cid]['teacher'] ?? '');
+        $new = ($n === '' || $n === $sys) && $u === '' ? null : ['n' => $n, 'u' => $u];
+        if ($new !== ($cur[$cid] ?? null)) {
+            md_set('tt_tname', $cid, '', '', $new ? json_encode($new, JSON_UNESCAPED_UNICODE) : null);
         }
-        if ($why !== '') {
-            $bad[] = 'เปลี่ยนครูวิชา '.$c['course_code'].' ไม่ได้: '.$why;
-            continue;
-        }
-        q('UPDATE {course} SET `teacher_id`=? WHERE `id`=?', [$tid, $cid]);
     }
-    return $bad;
+    return [];
 }
 
 /** ตัวเลือกห้อง/สถานที่ของช่อง */
@@ -1115,7 +1114,7 @@ function tt_css(): string
         .'.tt-t{font-size:10px;color:#1F618D;line-height:1.2;min-height:0;margin:-1px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tt-v{color:#555;height:20px;font-size:10px}.tt-note{font-size:10px;color:#1F618D}'
         .'.tt-x input{width:100%;box-sizing:border-box;font-size:11px;height:20px;margin-bottom:2px;border:1px solid #d4ac0d;border-radius:3px;padding:0 3px;background:#fff}.tt-x .k{width:38%}.tt-x .t{width:60%;margin-left:2%}'
         .'.tt-tools{background:#fff;border:1px solid #ddd;border-radius:4px;margin-bottom:8px;font-size:13px}.tt-tools summary{padding:7px 10px;cursor:pointer;color:#1F618D}.tt-tools .in{padding:4px 12px 10px}.tt-tools textarea{width:100%;box-sizing:border-box;height:150px;font-size:12px;font-family:monospace}.tt-tools fieldset{border:1px solid #e5e7e9;border-radius:4px;margin:6px 0;padding:6px 10px}'
-        .'.tt-ct{max-width:170px;font-size:12px;height:22px}'
+        .'.tt-ct{width:150px;font-size:12px;height:22px;box-sizing:border-box}.tt-cu{width:70px;font-size:12px;height:22px;margin-left:3px;box-sizing:border-box}'
         .'.tt-bar{text-align:right;padding:8px 0}.tt-sum{background:#fff;border:1px solid #ddd;border-radius:4px;margin-top:6px}.tt-sh{background:#EAF2F8;padding:6px 8px;font-weight:bold}'
         .'.tt-sum table{width:100%;border-collapse:collapse;font-size:13px}.tt-sum th{background:#f4f6f7;font-size:12px;padding:4px;border-bottom:1px solid #ddd}.tt-sum td{padding:4px 6px;border-bottom:1px solid #eee}.tt-sum .c{text-align:center}'
         .'.tt-sum tr.bad .cnt{color:#c0392b;font-weight:bold}.tt-sum tr.ok .cnt{color:#1e8449;font-weight:bold}.dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;border:1px solid #bbb;vertical-align:-1px}'
@@ -1129,7 +1128,7 @@ function tt_js(): string
         .'document.querySelectorAll(".tt-sum tr[data-c]").forEach(function(r){var c=n[r.getAttribute("data-c")]||0,need=+r.querySelector(".need").textContent;r.querySelector(".cnt").textContent=c;r.className=c===need?"ok":"bad";});}'
         .'f.addEventListener("change",upd);upd();var dirty=false;f.addEventListener("change",function(){dirty=true;});f.addEventListener("submit",function(){dirty=false;});window.addEventListener("beforeunload",function(e){if(dirty){e.preventDefault();e.returnValue="";}});'
         .'document.querySelectorAll("#ttf a#pinkgreenbtns").forEach(function(a){a.addEventListener("click",function(){dirty=false;});});'
-        .'document.querySelectorAll("select.tt-ct").forEach(function(t){t.addEventListener("change",function(){var c=t.getAttribute("data-c"),nm=t.value!=="0"?t.options[t.selectedIndex].text.replace(/^(นาย|นางสาว|นาง|ว่าที่ร้อยตรี|ดร\\.)\\s*/,""):"";f.querySelectorAll(".tt-s option[value=\\""+c+"\\"]").forEach(function(o){o.setAttribute("data-t",nm);});f.dispatchEvent(new Event("change"));});});})();</script>';
+        .'document.querySelectorAll("input.tt-ct").forEach(function(t){t.addEventListener("input",function(){var c=t.getAttribute("data-c"),nm=t.value.trim().replace(/^(ครู|อาจารย์|อ\\.|นาย|นางสาว|นาง|ว่าที่ร้อยตรี|ดร\\.)\\s*/,"");f.querySelectorAll(".tt-s option[value=\\""+c+"\\"]").forEach(function(o){o.setAttribute("data-t",nm);});f.dispatchEvent(new Event("change"));});});})();</script>';
 }
 
 /* ================================================================ พิมพ์ (A4 แนวนอน) */

@@ -715,6 +715,21 @@ function rows_task_study_record()
             $first = false;
         }
     }
+    // รายวิชาของนักเรียนห้องที่เป็นครูประจำชั้น (ครูประจำชั้นบันทึกคะแนนได้ทุกวิชา)
+    $hrRoom = my_advisor_room();
+    $hrRows = '';
+    foreach (advisor_subjects() as $c) {
+        if (in_array((int) $c['id'], $ids, true)) {
+            continue;
+        }
+        $st = record_status($c, $hrRoom, [(int) $c['id'] => [$hrRoom => (int) $c['d']]], (int) $c['n']);
+        $hrRows .= tr([++$i, [h($c['course_code'].' '.$c['course_name']).'<br><span class="gray_12">ครูประจำวิชา: '.h((string) ($c['teacher'] ?: '-')).'</span>', ' style="white-space:nowrap"'], [COURSE_TYPES[(int) $c['type']] ?? '', ' align="center"'],
+            h(class_room_short($c['class'], $hrRoom)).' <span class="gray_12">(ครูประจำชั้น)</span>', [(int) $c['n'], ' align="center"'], [record_status_cell($st), ' style="white-space:nowrap"'],
+            $st[0] === 'wait' ? $cb('subjectconfirm', $c['id'].'-'.$hrRoom) : '', $st[0] === 'ask' ? $cb('subjectcancel', $c['id'].'-'.$hrRoom) : '', $edit($c, $hrRoom)]);
+    }
+    if ($hrRows !== '') {
+        $o .= group_row('รายวิชาของห้องที่เป็นครูประจำชั้น (ห้อง '.room_short($hrRoom).') — บันทึกคะแนนได้ทุกวิชา', 9).$hrRows;
+    }
     // กิจกรรมพัฒนาผู้เรียน
     $acts = '';
     $j = 0;
@@ -759,8 +774,8 @@ function study_record_confirm(string $field, bool $on): void
         [$cid, $room] = array_map('intval', explode('-', (string) $v) + [1 => 0]);
         $_GET['SubjectNum'] = $cid;
         $_GET['RoomNum'] = $room;
-        $c = att_course();
-        if (!$c || md_get('approved', $cid) !== null) {
+        $c = att_course(true);
+        if (!$c || md_get('approved', $cid) !== null || (advisor_room_lock($c) && $room !== my_advisor_room())) {
             continue;
         }
         if ($on) {

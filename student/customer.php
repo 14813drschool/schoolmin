@@ -350,7 +350,11 @@ function cu_portal(array $C, string $p): void
             return;
         case 'receipts':
             $rows = '';
+            $exists = bill_all($cid);   // รายการที่แอดมินลบแล้ว ไม่แสดงในประวัติ (ใบเสร็จที่อนุมัติแล้วยังแสดงเสมอ)
             foreach (slip_all($owner) as $k => $s) {
+                if (!isset($exists[(string) ($s['ref'] ?? '')]) && ($s['status'] ?? '') !== 'approved') {
+                    continue;
+                }
                 $rows .= '<tr><td>'.h(substr((string) $s['at'], 0, 16)).'</td><td>'.h((string) $s['title']).'</td><td class="r">'.money($s['amount']).'</td><td class="c">'.cu_badge((string) $s['status'], SLIP_STATUS)
                     .(($s['status'] ?? '') === 'rejected' ? '<br><span class="c-bad" style="font-size:13px">'.h((string) ($s['reason'] ?? '')).'</span>' : '').'</td>'
                     .'<td class="c"><a href="?p=slipimg&id='.rawurlencode($k).'" target="_blank">สลิป</a>'.(($s['status'] ?? '') === 'approved' ? ' · <a href="?p=rc&id='.rawurlencode($k).'" target="_blank"><b>ใบเสร็จ '.h((string) $s['rc_no']).'</b></a>' : '').'</td></tr>';

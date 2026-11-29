@@ -1051,6 +1051,16 @@ function adm_bill(bool $post)
     // ลบ: เฉพาะยอดที่ยังไม่ชำระ (del=<id> ตรวจที่มาของคำขอโดย mis_csrf_guard)
     if (isset($_GET['del']) && ($b = bill_get((string) $_GET['del'])) && bill_deletable($b)) {
         q('DELETE FROM {mis_data} WHERE `kind`=? AND `r1`=?', ['bill', (string) $b['id']]);
+        // สลิปที่ผูกกับรายการนี้ (ไม่ผ่านการตรวจ/ค้าง) ลบด้วย ไม่ให้ค้างในประวัติของผู้สมัคร
+        foreach (slip_all('c'.($b['cid'] ?? '')) as $sid => $sl) {
+            if ((string) ($sl['ref'] ?? '') === (string) $b['id'] && ($sl['status'] ?? '') !== 'approved') {
+                $f = (string) ($sl['file'] ?? '');
+                if (preg_match('/^[0-9a-f]{24}\.(jpg|png|webp|pdf)$/', $f) && is_file(ROOT_PATH.'datas/private/slip/'.$f)) {
+                    @unlink(ROOT_PATH.'datas/private/slip/'.$f);
+                }
+                q('DELETE FROM {mis_data} WHERE `kind`=? AND `r1`=?', ['slip', (string) $sid]);
+            }
+        }
         admin_done('bill');
     }
     $verr = '';

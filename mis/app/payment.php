@@ -291,6 +291,113 @@ function bill_from_invoice(string $docId, array $d): int
     return 1;
 }
 
+/* ================================================================ ลงนามสัญญาออนไลน์ (ผู้สมัคร/ผู้ซื้อบริการ)
+ * md ct_sign r1=docId: {status: signed|edit|cancel, at, ip, ua, file, hash, note, cust, log:[[at, status, note]]}
+ * ลายเซ็น: datas/private/ctsig/{hex}.png (ลงนามแต่ละครั้ง) และ datas/private/csig/{hex}.png (ลายเซ็นประจำตัวผู้สมัคร: cust.sig)
+ * hash = เนื้อหาสัญญาตอนลงนาม — แอดมินแก้สัญญาหลังลงนาม = ลายเซ็นไม่ใช้กับฉบับใหม่ ต้องลงนามใหม่ */
+
+const CT_SIGN_STATE = ['none' => 'รอผู้สมัครลงนาม', 'signed' => 'ลงนามแล้ว', 'stale' => 'แก้ไขหลังลงนาม — รอลงนามใหม่', 'edit' => 'ผู้สมัครขอแก้ไขสัญญา', 'cancel' => 'ผู้สมัครขอยกเลิกสัญญา', 'revised' => 'แก้ไขตามคำขอแล้ว — รอลงนาม'];
+
+function ct_hash(array $d): string
+{
+    unset($d['_id']);
+    ksort($d);
+    return substr(hash('sha256', json_encode($d, JSON_UNESCAPED_UNICODE)), 0, 40);
+}
+
+function ct_sign_get(string $docId): ?array
+{
+    $d = json_decode((string) md_get('ct_sign', $docId), true);
+    return is_array($d) ? $d : null;
+}
+
+function ct_sign_put(string $docId, ?array $d): void
+{
+    md_set('ct_sign', $docId, '', '', $d === null ? null : json_encode($d, JSON_UNESCAPED_UNICODE));
+}
+
+/** สถานะการลงนามของสัญญา [state, record] */
+function ct_sign_state(string $docId, array $doc): array
+{
+    $r = ct_sign_get($docId);
+    if (!$r) {
+        return ['none', null];
+    }
+    $same = ($r['hash'] ?? '') === ct_hash($doc);
+    return match ($r['status'] ?? '') {
+        'signed' => [$same ? 'signed' : 'stale', $r],
+        'edit', 'cancel' => [$same ? $r['status'] : 'revised', $r],
+        default => ['none', $r],
+    };
+}
+
+/** ป้ายสถานะ (หน้าแอดมิน) */
+function ct_sign_badge(string $state, ?array $r): string
+{
+    $col = ['none' => '#B9770E', 'signed' => '#1E8449', 'stale' => '#C0392B', 'edit' => '#C0392B', 'cancel' => '#7B241C', 'revised' => '#1F618D'][$state] ?? '#555';
+    $tip = ($r['note'] ?? '') !== '' && in_array($state, ['edit', 'cancel', 'revised'], true) ? ' title="'.h((string) $r['note']).'"' : '';
+    return '<span style="display:inline-block;padding:0 7px;border-radius:9px;background:'.$col.';color:#fff;font-size:11px;white-space:nowrap"'.$tip.'>'.h(CT_SIGN_STATE[$state] ?? $state).'</span>'
+        .($state === 'signed' ? ' <span class="gray_12" style="font-size:11px">'.h(substr((string) ($r['at'] ?? ''), 0, 16)).'</span>' : '');
+}
+
+/** บันทึกลายเซ็นจาก data URL (PNG จาก canvas) คืน [ชื่อไฟล์, ข้อผิดพลาด] */
+function sig_store_dataurl(string $url, string $sub): array
+{
+    if (!preg_match('#^data:image/png;base64,([A-Za-z0-9+/=]+)$#', trim($url), $m)) {
+        return ['', 'กรุณาวาดลายเซ็น'];
+    }
+    $bin = base64_decode($m[1], true);
+    $info = $bin !== false && strlen($bin) <= 600 * 1024 ? @getimagesizefromstring($bin) : false;
+    if (!$info || ($info[2] ?? 0) !== IMAGETYPE_PNG || $info[0] < 20 || $info[1] < 10 || $info[0] > 3000 || $info[1] > 2000) {
+        return ['', 'ลายเซ็นไม่ถูกต้อง กรุณาวาดใหม่'];
+    }
+    return sig_write($bin, 'png', $sub);
+}
+
+/** บันทึกลายเซ็นจากไฟล์ที่อัปโหลด (PNG/JPG ไม่เกิน 2 MB) */
+function sig_store_upload(?array $f, string $sub): array
+{
+    if (!$f || (int) ($f['error'] ?? 4) !== 0 || (int) ($f['size'] ?? 0) <= 0 || (int) $f['size'] > 2 * 1024 * 1024) {
+        return ['', 'กรุณาเลือกไฟล์รูปลายเซ็น PNG/JPG ไม่เกิน 2 MB'];
+    }
+    $info = @getimagesize($f['tmp_name']);
+    $ext = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg'][$info[2] ?? 0] ?? '';
+    if ($ext === '') {
+        return ['', 'ไฟล์ลายเซ็นต้องเป็นรูป PNG หรือ JPG'];
+    }
+    return sig_write((string) file_get_contents($f['tmp_name']), $ext, $sub);
+}
+
+function sig_write(string $bin, string $ext, string $sub): array
+{
+    $dir = ROOT_PATH.'datas/private/'.$sub;
+    is_dir($dir) || mkdir($dir, 0777, true);
+    $name = bin2hex(random_bytes(12)).'.'.$ext;
+    return file_put_contents($dir.'/'.$name, $bin) ? [$name, ''] : ['', 'บันทึกลายเซ็นไม่สำเร็จ กรุณาลองใหม่'];
+}
+
+/** ลายเซ็นเป็น data URI (ไม่เปิดไฟล์ส่วนตัวเป็นลิงก์) */
+function sig_data_uri(string $sub, string $name): string
+{
+    if (!preg_match('/^[0-9a-f]{24}\.(png|jpg)$/', $name) || !is_file($f = ROOT_PATH.'datas/private/'.$sub.'/'.$name)) {
+        return '';
+    }
+    return 'data:image/'.(str_ends_with($name, '.png') ? 'png' : 'jpeg').';base64,'.base64_encode((string) file_get_contents($f));
+}
+
+/** ลายเซ็นฝ่ายที่สองที่ใช้ได้กับสัญญาฉบับปัจจุบัน ['src', 'at'] หรือ null */
+function ct_party_sig(string $docId, array $doc): ?array
+{
+    if ($docId === '' || ($doc['ct_cust'] ?? '') === '') {
+        return null;
+    }
+    [$st, $r] = ct_sign_state($docId, $doc);
+    if ($st !== 'signed' || ($src = sig_data_uri('ctsig', (string) ($r['file'] ?? ''))) === '') {
+        return null;
+    }
+    return ['src' => $src, 'at' => (string) ($r['at'] ?? '')];
+}
+
 /* ================================================================ สลิป / ใบเสร็จ */
 
 function slip_all(?string $owner = null): array

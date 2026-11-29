@@ -363,7 +363,7 @@ function mis_csrf_guard(): void
 {
     header_remove('X-Powered-By');
     $post = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
-    $cmd = (bool) array_intersect_key($_GET, array_flip(['del', 'delete', 'toggle', 'ok', 'reject', 'cancel', 'open', 'Sara', 'seed', 'stamp', 'remove', 'approve', 'who']))
+    $cmd = (bool) array_intersect_key($_GET, array_flip(['del', 'delete', 'toggle', 'ok', 'reject', 'cancel', 'open', 'Sara', 'seed', 'stamp', 'remove', 'approve', 'who', 'ctclear']))
         || preg_match('/^(Delete|Remove|Cancel|Approve|Reject)/', (string) ($_GET['func'] ?? ''));
     if (!$post && !$cmd) {
         return;

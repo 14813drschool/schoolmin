@@ -51,6 +51,106 @@ function cu_contracts(string $cid): array
     return $o;
 }
 
+/** แผ่นวาดลายเซ็น (เมาส์/นิ้ว/ปากกา) — ส่งเป็น PNG (ตัดขอบว่าง) ในช่อง hidden $field ตอนกดส่งฟอร์ม */
+function cu_sig_pad(string $field, string $id = 'sigpad'): string
+{
+    return '<div class="sigw"><canvas id="'.h($id).'" class="sigc"></canvas><div class="sigbar"><span class="mut" style="font-size:13px">เซ็นชื่อในกรอบด้วยนิ้ว ปากกา หรือเมาส์</span>'
+        .'<button type="button" class="btn sm lt" data-clear="'.h($id).'"><i class="fa fa-eraser"></i> ล้าง</button></div><input type="hidden" name="'.h($field).'" data-pad="'.h($id).'"></div>'
+        .'<script>(function(){var c=document.getElementById('.json_encode($id).');if(!c||c._ok)return;c._ok=1;var x=c.getContext("2d"),dr=false,used=false,lx=0,ly=0;'
+        .'function fit(){var r=c.getBoundingClientRect(),d=window.devicePixelRatio||1,img=used?c.toDataURL():null;c.width=r.width*d;c.height=r.height*d;x.setTransform(d,0,0,d,0,0);x.lineWidth=2.4;x.lineCap="round";x.lineJoin="round";x.strokeStyle="#0B2E8A";'
+        .'if(img){var i=new Image();i.onload=function(){x.drawImage(i,0,0,r.width,r.height);};i.src=img;}}fit();window.addEventListener("resize",fit);'
+        .'function pt(e){var r=c.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}'
+        .'c.addEventListener("pointerdown",function(e){dr=true;used=true;c.setPointerCapture(e.pointerId);var p=pt(e);lx=p[0];ly=p[1];x.beginPath();x.arc(lx,ly,1.1,0,7);x.fillStyle="#0B2E8A";x.fill();e.preventDefault();});'
+        .'c.addEventListener("pointermove",function(e){if(!dr)return;var p=pt(e);x.beginPath();x.moveTo(lx,ly);x.lineTo(p[0],p[1]);x.stroke();lx=p[0];ly=p[1];e.preventDefault();});'
+        .'["pointerup","pointercancel","pointerleave"].forEach(function(t){c.addEventListener(t,function(){dr=false;});});'
+        .'document.querySelector("[data-clear=\""+c.id+"\"]").addEventListener("click",function(){x.clearRect(0,0,c.width,c.height);used=false;});'
+        // ตัดขอบว่างแล้วส่งเป็น PNG
+        .'c.exportPng=function(){if(!used)return "";var w=c.width,h=c.height,d=x.getImageData(0,0,w,h).data,a=w,b=h,e=-1,f=-1;for(var yy=0;yy<h;yy++)for(var xx=0;xx<w;xx++){if(d[(yy*w+xx)*4+3]>8){if(xx<a)a=xx;if(xx>e)e=xx;if(yy<b)b=yy;if(yy>f)f=yy;}}'
+        .'if(e<0)return "";var m=6;a=Math.max(0,a-m);b=Math.max(0,b-m);e=Math.min(w-1,e+m);f=Math.min(h-1,f+m);var o=document.createElement("canvas");o.width=e-a+1;o.height=f-b+1;o.getContext("2d").drawImage(c,a,b,o.width,o.height,0,0,o.width,o.height);'
+        .'if(o.width>1400){var s=1400/o.width,o2=document.createElement("canvas");o2.width=1400;o2.height=Math.round(o.height*s);o2.getContext("2d").drawImage(o,0,0,o2.width,o2.height);o=o2;}return o.toDataURL("image/png");};'
+        .'var fm=c.closest("form");if(fm)fm.addEventListener("submit",function(){var h=fm.querySelector("[data-pad=\""+c.id+"\"]");if(h)h.value=c.exportPng();});})();</script>';
+}
+
+/** หน้าอ่านและลงนามสัญญา */
+function cu_sign_page(array $C, string $docId, array $doc): void
+{
+    $cid = (string) $C['id'];
+    [$st, $rec] = ct_sign_state($docId, $doc);
+    $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
+    $err = '';
+    if ($post) {
+        $act = (string) ($_POST['act'] ?? '');
+        $note = mb_substr(trim(str_replace("\r", '', (string) ($_POST['note'] ?? ''))), 0, 1000);
+        $base = ['at' => date('Y-m-d H:i:s'), 'ip' => (string) ($_SERVER['REMOTE_ADDR'] ?? ''), 'ua' => mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 160), 'hash' => ct_hash($doc), 'cust' => $cid];
+        $log = (array) ($rec['log'] ?? []);
+        if ($st === 'signed') {
+            $err = 'สัญญาฉบับนี้ลงนามแล้ว';
+        } elseif ($act === 'sign') {
+            if (empty($_POST['agree'])) {
+                $err = 'กรุณาอ่านสัญญาให้ครบ แล้วติ๊กยินยอมตามเงื่อนไขก่อนลงนาม';
+            } else {
+                $file = '';
+                if (($_POST['use'] ?? '') === 'saved' && ($C['sig'] ?? '') !== '' && ($src = ROOT_PATH.'datas/private/csig/'.$C['sig']) && is_file($src)) {
+                    [$file, $err] = sig_write((string) file_get_contents($src), pathinfo((string) $C['sig'], PATHINFO_EXTENSION) ?: 'png', 'ctsig');
+                } else {
+                    [$file, $err] = sig_store_dataurl((string) ($_POST['sig'] ?? ''), 'ctsig');
+                }
+                if ($err === '') {
+                    $log[] = [$base['at'], 'signed', ''];
+                    ct_sign_put($docId, $base + ['status' => 'signed', 'file' => $file, 'note' => '', 'log' => array_slice($log, -30)]);
+                    redirect('?p=sign&id='.rawurlencode($docId).'&msg=signed');
+                }
+            }
+        } elseif ($act === 'edit' || $act === 'cancel') {
+            if ($note === '') {
+                $err = $act === 'edit' ? 'กรุณาระบุส่วนที่ต้องการให้แก้ไข' : 'กรุณาระบุเหตุผลที่ขอยกเลิกสัญญา';
+            } else {
+                $log[] = [$base['at'], $act, $note];
+                ct_sign_put($docId, $base + ['status' => $act, 'file' => '', 'note' => $note, 'log' => array_slice($log, -30)]);
+                redirect('?p=sign&id='.rawurlencode($docId).'&msg='.$act);
+            }
+        }
+    }
+    [$st, $rec] = ct_sign_state($docId, $doc);
+    $msg = ['signed' => ['ok', 'ลงนามสัญญาเรียบร้อยแล้ว ลายเซ็นของท่านแสดงในสัญญาทั้งฝั่งโรงเรียนและฝั่งของท่าน'], 'edit' => ['in', 'ส่งคำขอแก้ไขสัญญาแล้ว โรงเรียนจะแก้ไขและแจ้งให้ลงนามอีกครั้ง'],
+        'cancel' => ['in', 'ส่งคำขอยกเลิกสัญญาแล้ว โรงเรียนจะติดต่อกลับ']][(string) ($_GET['msg'] ?? '')] ?? null;
+    $flash = ($msg ? '<div class="msg '.$msg[0].'"><i class="fa fa-check-circle"></i> '.h($msg[1]).'</div>' : '').($err !== '' ? '<div class="msg no">'.h($err).'</div>' : '');
+    $title = 'สัญญา'.preg_replace('/^สัญญา/u', '', (string) ($doc['title'] ?? ''));
+    $viewer = '<iframe id="ctv" src="?p=contract&id='.rawurlencode($docId).'&embed=1" title="'.h($title).'" style="width:100%;height:70vh;border:1px solid #ccc;border-radius:4px;background:#fff"></iframe>'
+        .'<div class="mut" id="ctvt" style="font-size:13px;margin-top:4px"><i class="fa fa-arrow-down"></i> กรุณาเลื่อนอ่านสัญญาจนจบก่อน จึงจะยินยอมและลงนามได้</div>';
+    $state = '<div class="msg '.($st === 'signed' ? 'ok' : (in_array($st, ['edit', 'cancel'], true) ? 'wa' : 'in')).'"><b>สถานะ:</b> '.h(CT_SIGN_STATE[$st] ?? $st)
+        .($st === 'signed' ? ' เมื่อ '.h(th_date(substr((string) $rec['at'], 0, 10), ' ')).' เวลา '.h(substr((string) $rec['at'], 11, 5)).' น.' : '')
+        .(in_array($st, ['edit', 'cancel'], true) ? '<br><span style="font-size:14px">ข้อความที่ส่ง: “'.h((string) $rec['note']).'” — ระหว่างรอโรงเรียนดำเนินการ ท่านยังลงนามได้หากเปลี่ยนใจ</span>' : '')
+        .($st === 'stale' ? '<br><span style="font-size:14px">โรงเรียนแก้ไขสัญญาหลังจากท่านลงนาม กรุณาอ่านฉบับปัจจุบันและลงนามอีกครั้ง</span>' : '')
+        .($st === 'revised' ? '<br><span style="font-size:14px">โรงเรียนแก้ไขสัญญาตามคำขอแล้ว กรุณาอ่านฉบับปัจจุบันและลงนาม</span>' : '').'</div>';
+    if ($st === 'signed') {
+        cu_doc('contracts', $title, $flash.$state.st_card($title, 'fa-file-text-o', $viewer.'<p style="margin-top:10px"><a class="btn info" href="?p=contract&id='.rawurlencode($docId).'" target="_blank"><i class="fa fa-print"></i> ดู / พิมพ์สัญญา</a> <a class="btn lt" href="?p=contracts" data-full="1">กลับ</a></p>')
+            .'<script>document.getElementById("ctvt").style.display="none";</script>');
+        return;
+    }
+    $saved = ($C['sig'] ?? '') !== '' ? sig_data_uri('csig', (string) $C['sig']) : '';
+    $sigBox = $saved !== ''
+        ? '<label class="sopt"><input type="radio" name="use" value="saved" checked> ลงนามด้วยลายเซ็นที่บันทึกไว้ <img src="'.h($saved).'" alt="ลายเซ็นของท่าน" class="sigprev"></label>'
+            .'<label class="sopt"><input type="radio" name="use" value="draw"> วาดลายเซ็นใหม่ (ใช้เฉพาะครั้งนี้)</label><div id="drawbox" style="display:none">'.cu_sig_pad('sig').'</div>'
+        : '<input type="hidden" name="use" value="draw"><div class="mut" style="font-size:14px;margin-bottom:6px">ท่านยังไม่มีลายเซ็นในระบบ — วาดลายเซ็นด้านล่าง (ใช้เฉพาะการลงนามครั้งนี้) หรือ <a href="?p=profile" data-full="1">เพิ่มลายเซ็นประจำตัวที่หน้าข้อมูลผู้สมัคร</a> เพื่อใช้ครั้งต่อไป</div>'.cu_sig_pad('sig');
+    $form = '<form method="post" action="?p=sign&id='.rawurlencode($docId).'" id="signf"><input type="hidden" name="act" value="sign">'
+        .'<label class="agree"><input type="checkbox" name="agree" value="1" id="agree" disabled> ข้าพเจ้าได้อ่านและเข้าใจข้อความในสัญญานี้โดยละเอียดครบถ้วนแล้ว และยินยอมตามเงื่อนไขทุกประการ</label>'
+        .'<div id="signarea" style="display:none;margin-top:10px">'.$sigBox.'<p style="margin-top:12px"><button class="btn ok" type="submit"><i class="fa fa-pencil"></i> ลงนามยอมรับสัญญา</button></p></div></form>';
+    $other = '<form method="post" action="?p=sign&id='.rawurlencode($docId).'"><div class="g2"><div><label class="l">ไม่ยินยอม / ต้องการให้แก้ไข</label><textarea class="in" name="note" placeholder="ระบุข้อ/ส่วนที่ต้องการให้แก้ไข และข้อความที่ต้องการ"></textarea></div>'
+        .'<div><label class="l">&nbsp;</label><button class="btn warn" type="submit" name="act" value="edit"><i class="fa fa-edit"></i> ส่งคำขอแก้ไขสัญญา</button> '
+        .'<button class="btn bad" type="submit" name="act" value="cancel" onclick="return confirm(\'ขอยกเลิกสัญญาฉบับนี้? (ใช้ข้อความด้านซ้ายเป็นเหตุผล)\')"><i class="fa fa-times"></i> ขอยกเลิกสัญญา</button></div></div></form>';
+    $css = '<style>.agree{display:block;padding:10px 12px;border:1px solid #ced4da;border-radius:4px;background:#f8f9fa;font-size:15px;margin-top:12px;cursor:pointer}.agree input{width:18px;height:18px;vertical-align:-3px;margin-right:6px}'
+        .'.sigw{max-width:560px}.sigc{width:100%;height:190px;border:2px dashed #9aa5b1;border-radius:6px;background:#fff;touch-action:none;display:block}.sigbar{display:flex;justify-content:space-between;align-items:center;margin-top:4px}'
+        .'.sopt{display:block;margin:6px 0;font-size:15px;cursor:pointer}.sigprev{height:56px;vertical-align:middle;margin-left:10px;border:1px solid #ddd;border-radius:4px;background:#fff;padding:2px 6px}.g2{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end}@media(max-width:700px){.g2{grid-template-columns:1fr}}</style>';
+    $js = '<script>(function(){var f=document.getElementById("ctv"),ag=document.getElementById("agree"),t=document.getElementById("ctvt");function ok(){ag.disabled=false;t.innerHTML="<i class=\"fa fa-check\"></i> อ่านจนจบแล้ว";t.style.color="#1E8449";}'
+        .'f.addEventListener("load",function(){try{var w=f.contentWindow,d=w.document.documentElement;function chk(){if(w.innerHeight+w.scrollY>=d.scrollHeight-40)ok();}w.addEventListener("scroll",chk);chk();}catch(e){ok();}});'
+        .'ag.addEventListener("change",function(){document.getElementById("signarea").style.display=ag.checked?"":"none";if(ag.checked)window.dispatchEvent(new Event("resize"));});'
+        .'document.querySelectorAll("input[name=use]").forEach(function(r){r.addEventListener("change",function(){var b=document.getElementById("drawbox");if(b){b.style.display=r.value==="draw"&&r.checked?"":"none";window.dispatchEvent(new Event("resize"));}});});'
+        .'document.getElementById("signf").addEventListener("submit",function(e){var u=document.querySelector("input[name=use]:checked")||document.querySelector("input[name=use]");if(u&&u.value==="draw"){var c=document.getElementById("sigpad");if(!c||!c.exportPng()){e.preventDefault();alert("กรุณาวาดลายเซ็นก่อนกดลงนาม");}}});})();</script>';
+    cu_doc('contracts', $title, $css.$flash.$state.st_card('อ่านสัญญา: '.$title, 'fa-file-text-o', $viewer.$form)
+        .st_card('ไม่ยินยอม / ขอแก้ไข / ขอยกเลิกสัญญา', 'fa-commenting-o', $other).'<p><a class="btn lt" href="?p=contracts" data-full="1">กลับ</a></p>'.$js);
+}
+
 /** สลิปล่าสุดของยอดนี้ */
 function cu_last_slip(string $owner, string $ref): ?array
 {
@@ -118,7 +218,7 @@ function cu_portal(array $C, string $p): void
     $owner = 'c'.$cid;
     $id = (string) ($_GET['id'] ?? '');
     $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
-    $okMsg = ['sent' => 'ส่งสลิปเรียบร้อยแล้ว ฝ่ายการเงินจะตรวจสอบและออกใบเสร็จให้', 'pw' => 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว'][(string) ($_GET['msg'] ?? '')] ?? '';
+    $okMsg = ['sent' => 'ส่งสลิปเรียบร้อยแล้ว ฝ่ายการเงินจะตรวจสอบและออกใบเสร็จให้', 'pw' => 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว', 'sig' => 'บันทึกลายเซ็นเรียบร้อยแล้ว', 'sigdel' => 'ลบลายเซ็นแล้ว'][(string) ($_GET['msg'] ?? '')] ?? '';
     $flash = $okMsg !== '' ? '<div class="msg ok"><i class="fa fa-check-circle"></i> '.h($okMsg).'</div>' : '';
 
     // ไฟล์/เอกสารของตนเองเท่านั้น
@@ -138,7 +238,19 @@ function cu_portal(array $C, string $p): void
         if (!isset($all[$id])) {
             exit('ไม่พบสัญญา');
         }
-        sb_print_out($id, $all[$id], '<button onclick="window.print()">🖨 พิมพ์ / บันทึกเป็น PDF</button><a href="?p=contracts">กลับ</a>');
+        sb_print_out($id, $all[$id], isset($_GET['embed'])
+            ? '<style>.bar{display:none!important}body{background:#fff!important;padding:0!important}.sheet{box-shadow:none!important;margin:0 auto!important}</style>'
+                .'<script>(function(){function z(){var w=window.innerWidth;document.documentElement.style.zoom=w<820?(w/820).toFixed(3):"";}z();window.addEventListener("resize",z);})();</script>'
+            : '<button onclick="window.print()">🖨 พิมพ์ / บันทึกเป็น PDF</button><a href="?p=contracts">กลับ</a>');
+    }
+    if ($p === 'sign') {
+        $all = cu_contracts($cid);
+        if (!isset($all[$id])) {
+            cu_doc('contracts', 'สัญญา', '<div class="msg no">ไม่พบสัญญา</div><p><a class="btn" href="?p=contracts">กลับ</a></p>');
+            return;
+        }
+        cu_sign_page($C, $id, $all[$id]);
+        return;
     }
 
     $bills = array_filter(bill_all($cid), fn($b) => ($b['status'] ?? '') !== 'cancel');
@@ -184,10 +296,15 @@ function cu_portal(array $C, string $p): void
             $rows = '';
             foreach (cu_contracts($cid) as $k => $d) {
                 $amt = (float) ($d['ct_amount'] ?? 0);
+                [$cst] = ct_sign_state((string) $k, $d);
+                $col = ['signed' => '#1E8449', 'edit' => '#B9770E', 'cancel' => '#7B241C'][$cst] ?? '#C0392B';
+                $act = $cst === 'signed'
+                    ? '<a class="btn sm info" href="?p=contract&id='.rawurlencode((string) $k).'" target="_blank"><i class="fa fa-file-text-o"></i> ดู / พิมพ์</a> <a class="btn sm lt" href="?p=sign&id='.rawurlencode((string) $k).'" data-full="1">รายละเอียด</a>'
+                    : '<a class="btn sm ok" href="?p=sign&id='.rawurlencode((string) $k).'" data-full="1"><i class="fa fa-pencil"></i> อ่านและลงนาม</a>';
                 $rows .= '<tr><td>สัญญา'.h(preg_replace('/^สัญญา/u', '', (string) ($d['title'] ?? ''))).'</td><td class="c">'.h((string) ($d['no'] ?? '-')).'</td><td class="c">'.(($d['date'] ?? '') !== '' ? th_date((string) $d['date'], ' ') : '-').'</td>'
-                    .'<td class="r">'.($amt > 0 ? money($amt).' / '.h(CT_PLANS[$d['ct_plan'] ?? 'once'] ?? '') : '-').'</td><td class="c"><a class="btn sm info" href="?p=contract&id='.rawurlencode($k).'" target="_blank"><i class="fa fa-file-text-o"></i> ดู / พิมพ์</a></td></tr>';
+                    .'<td class="r">'.($amt > 0 ? money($amt).' / '.h(CT_PLANS[$d['ct_plan'] ?? 'once'] ?? '') : '-').'</td><td class="c"><span class="st-badge" style="background:'.$col.'">'.h(CT_SIGN_STATE[$cst] ?? $cst).'</span></td><td class="c" style="white-space:nowrap">'.$act.'</td></tr>';
             }
-            cu_doc('contracts', 'สัญญา', st_card('สัญญาของฉัน', 'fa-file-text-o', $rows !== '' ? '<div class="tbw"><table class="tb st"><tr><th>สัญญา</th><th>เลขที่</th><th>วันที่</th><th>ค่าตอบแทน (บาท)</th><th></th></tr>'.$rows.'</table></div>' : '<div class="empty">ยังไม่มีสัญญา</div>'));
+            cu_doc('contracts', 'สัญญา', st_card('สัญญาของฉัน', 'fa-file-text-o', $rows !== '' ? '<div class="tbw"><table class="tb st"><tr><th>สัญญา</th><th>เลขที่</th><th>วันที่</th><th>ค่าตอบแทน (บาท)</th><th>สถานะ</th><th></th></tr>'.$rows.'</table></div>' : '<div class="empty">ยังไม่มีสัญญา</div>'));
             return;
         case 'receipts':
             $rows = '';
@@ -200,7 +317,21 @@ function cu_portal(array $C, string $p): void
             return;
         case 'profile':
             $err = '';
-            if ($post) {
+            $serr = '';
+            if ($post && isset($_POST['sigact'])) {
+                $sa = (string) $_POST['sigact'];
+                if ($sa === 'del') {
+                    $C['sig'] = '';
+                    cust_put($cid, $C);
+                    redirect('?p=profile&msg=sigdel');
+                }
+                [$file, $serr] = $sa === 'upload' ? sig_store_upload($_FILES['sigfile'] ?? null, 'csig') : sig_store_dataurl((string) ($_POST['sig'] ?? ''), 'csig');
+                if ($serr === '') {
+                    $C['sig'] = $file;
+                    cust_put($cid, $C);
+                    redirect('?p=profile&msg=sig');
+                }
+            } elseif ($post) {
                 $cur = (string) ($_POST['cur'] ?? '');
                 $n1 = (string) ($_POST['new1'] ?? '');
                 if (!password_verify($cur, (string) ($C['pw'] ?? ''))) {
@@ -218,7 +349,18 @@ function cu_portal(array $C, string $p): void
             $pw = ($err !== '' ? '<div class="msg no">'.h($err).'</div>' : '').'<form method="post" action="?p=profile"><div class="g3"><div><label class="l">รหัสผ่านปัจจุบัน</label><input class="in" type="password" name="cur" required autocomplete="current-password"></div>'
                 .'<div><label class="l">รหัสผ่านใหม่</label><input class="in" type="password" name="new1" minlength="8" required autocomplete="new-password"></div><div><label class="l">ยืนยันรหัสผ่านใหม่</label><input class="in" type="password" name="new2" minlength="8" required autocomplete="new-password"></div></div>'
                 .'<p style="margin-top:10px"><button class="btn" type="submit">เปลี่ยนรหัสผ่าน</button></p></form>';
-            cu_doc('profile', 'ข้อมูลผู้สมัคร', $flash.st_card('ข้อมูลผู้สมัคร', 'fa-user', $kv).st_card('เปลี่ยนรหัสผ่าน', 'fa-key', $pw));
+            $saved = ($C['sig'] ?? '') !== '' ? sig_data_uri('csig', (string) $C['sig']) : '';
+            $sg = ($serr !== '' ? '<div class="msg no">'.h($serr).'</div>' : '')
+                .($saved !== '' ? '<p>ลายเซ็นปัจจุบัน:</p><p><img src="'.h($saved).'" alt="ลายเซ็นของท่าน" style="max-height:90px;max-width:100%;border:1px solid #ddd;border-radius:4px;background:#fff;padding:4px 10px"></p>'
+                    .'<form method="post" action="?p=profile" style="margin-bottom:14px" onsubmit="return confirm(\'ลบลายเซ็นที่บันทึกไว้?\')"><input type="hidden" name="sigact" value="del"><button class="btn sm bad" type="submit"><i class="fa fa-trash"></i> ลบลายเซ็น</button></form>'
+                    .'<p class="mut" style="font-size:14px">เปลี่ยนลายเซ็น:</p>'
+                    : '<p class="mut" style="font-size:14px">ยังไม่มีลายเซ็น — เพิ่มไว้เพื่อลงนามสัญญาในระบบได้ทันทีโดยไม่ต้องวาดใหม่ทุกครั้ง</p>')
+                .'<form method="post" action="?p=profile" onsubmit="var c=document.getElementById(\'sigpad\');if(!c.exportPng()){alert(\'กรุณาวาดลายเซ็นก่อน\');return false;}"><input type="hidden" name="sigact" value="draw">'.cu_sig_pad('sig')
+                .'<p style="margin-top:8px"><button class="btn ok" type="submit"><i class="fa fa-save"></i> บันทึกลายเซ็นที่วาด</button></p></form>'
+                .'<form method="post" action="?p=profile" enctype="multipart/form-data" style="margin-top:12px"><input type="hidden" name="sigact" value="upload"><label class="l">หรืออัปโหลดรูปลายเซ็น (PNG พื้นใส / JPG ไม่เกิน 2 MB)</label>'
+                .'<input class="in" type="file" name="sigfile" accept="image/png,image/jpeg" required style="height:auto;padding:6px"><p style="margin-top:8px"><button class="btn" type="submit"><i class="fa fa-upload"></i> อัปโหลดลายเซ็น</button></p></form>'
+                .'<style>.sigw{max-width:560px}.sigc{width:100%;height:190px;border:2px dashed #9aa5b1;border-radius:6px;background:#fff;touch-action:none;display:block}.sigbar{display:flex;justify-content:space-between;align-items:center;margin-top:4px}</style>';
+            cu_doc('profile', 'ข้อมูลผู้สมัคร', $flash.st_card('ข้อมูลผู้สมัคร', 'fa-user', $kv).st_card('ลายเซ็นของฉัน (ใช้ลงนามสัญญาในระบบ)', 'fa-pencil', $sg).st_card('เปลี่ยนรหัสผ่าน', 'fa-key', $pw));
             return;
     }
     // ภาพรวม
@@ -234,7 +376,8 @@ function cu_portal(array $C, string $p): void
     $open = array_filter($bills, fn($b) => in_array($b['status'] ?? '', ['unpaid', 'pending'], true));
     cu_doc('home', 'ภาพรวม', $flash.'<div class="card"><h4 class="ttl"><i class="fa fa-user"></i>สวัสดี '.h(cust_label($C)).'</h4><div class="sum3">'
         .'<div><span class="mut">ยอดค้างชำระ</span><b class="c-bad">'.money($due).'</b>บาท</div><div><span class="mut">รอตรวจสอบสลิป</span><b style="color:#1F618D">'.money($pend).'</b>บาท</div><div><span class="mut">ชำระแล้ว</span><b class="c-ok">'.money($paid).'</b>บาท</div></div>'
-        .'<div class="mut" style="font-size:14px">สัญญา '.count(cu_contracts($cid)).' ฉบับ — <a href="?p=contracts">ดูสัญญา</a></div></div>'
+        .'<div class="mut" style="font-size:14px">สัญญา '.count(cu_contracts($cid)).' ฉบับ — <a href="?p=contracts">ดูสัญญา</a></div>'
+        .(($un = count(array_filter(cu_contracts($cid), fn($d, $k) => ct_sign_state((string) $k, $d)[0] !== 'signed', ARRAY_FILTER_USE_BOTH))) ? '<div class="msg wa" style="margin:10px 0 0"><i class="fa fa-pencil"></i> มีสัญญารอท่านลงนาม '.$un.' ฉบับ — <a href="?p=contracts" data-full="1"><b>อ่านและลงนาม</b></a></div>' : '').'</div>'
         .st_card('รายการที่ต้องดำเนินการ', 'fa-money', $billTable($open)));
 }
 

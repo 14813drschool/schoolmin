@@ -253,6 +253,11 @@ function adm_sb_letter(bool $post)
         $n = bill_from_invoice((string) $_GET['seed'], $cd);
         redirect(a_url('bill', '&c='.rawurlencode((string) ($cd['inv_cust'] ?? '')).'&msg='.($n > 0 ? 'saved' : 'none')));
     }
+    // ล้างคำขอแก้ไข/ยกเลิกของผู้สมัคร (ctclear=<id> ตรวจที่มาของคำขอโดย mis_csrf_guard)
+    if (isset($_GET['ctclear']) && function_exists('ct_sign_get') && ($r = ct_sign_get((string) $_GET['ctclear'])) && ($r['status'] ?? '') !== 'signed') {
+        ct_sign_put((string) $_GET['ctclear'], null);
+        admin_done('sb_letter');
+    }
     if ($func === 'Edit') {
         return sb_form((string) ($_GET['id'] ?? ''), (string) ($_GET['type'] ?? ''));
     }
@@ -277,10 +282,17 @@ function adm_sb_letter(bool $post)
     usort($list, fn($a, $b) => [$b[1]['date'] ?? '', $b[0]] <=> [$a[1]['date'] ?? '', $a[0]]);
     $rows = '';
     foreach ($list as $i => [$id, $d]) {
+        $sbadge = '';
         $urg = (string) ($d['urgency'] ?? '');
         $pr = '<a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($id))).'" target="_blank" class="icontooltip" title="พิมพ์ / ดูตัวอย่าง"><img src="../icon_tools/vec_print_dark.png" height="17"/></a>';
         if (($d['type'] ?? '') === 'invoice' && ($d['inv_cust'] ?? '') !== '' && sb_quote_calc($d)['total'] > 0) {
             $pr .= ' <a href="'.h(a_url('sb_letter', '&seed='.rawurlencode($id))).'" title="สร้างยอดให้ลูกค้าชำระออนไลน์ตามใบแจ้งหนี้นี้" style="font-size:11px;white-space:nowrap" onclick="return confirm(\'สร้างยอดชำระออนไลน์ตามใบแจ้งหนี้นี้ให้ลูกค้า? (สร้างแล้วจะไม่สร้างซ้ำ)\')">สร้างยอดชำระ</a>';
+        }
+        if (($d['type'] ?? '') === 'contract' && ($d['ct_cust'] ?? '') !== '' && function_exists('ct_sign_state')) {
+            [$cst, $crec] = ct_sign_state($id, $d);
+            $sbadge = '<div style="margin-top:3px">'.ct_sign_badge($cst, $crec)
+                .(in_array($cst, ['edit', 'cancel'], true) && ($crec['note'] ?? '') !== '' ? '<div style="font-size:11px;color:#922B21;max-width:260px;white-space:normal">“'.h((string) $crec['note']).'”</div>' : '')
+                .(in_array($cst, ['edit', 'cancel', 'revised'], true) ? ' <a href="'.h(a_url('sb_letter', '&ctclear='.rawurlencode($id))).'" style="font-size:11px" onclick="return confirm(\'ล้างคำขอนี้ ให้สถานะกลับเป็นรอผู้สมัครลงนาม?\')">ล้างคำขอ</a>' : '').'</div>';
         }
         if (($d['type'] ?? '') === 'contract' && ($d['ct_cust'] ?? '') !== '' && (float) ($d['ct_amount'] ?? 0) > 0) {
             $pr .= ' <a href="'.h(a_url('sb_letter', '&seed='.rawurlencode($id))).'" title="สร้างยอดชำระทุกงวดให้คู่สัญญา" style="font-size:11px;white-space:nowrap" onclick="return confirm(\'สร้างยอดชำระตามงวดของสัญญานี้? (งวดที่สร้างแล้วจะไม่สร้างซ้ำ)\')">สร้างยอดชำระ</a>';
@@ -293,7 +305,7 @@ function adm_sb_letter(bool $post)
             ($d['type'] ?? '') === 'invoice' ? (h($d['title'] ?? '') ?: 'ใบแจ้งหนี้').' <span class="gray_12">('.number_format(sb_quote_calc($d)['total'], 2).' บาท'.(($d['inv_due'] ?? '') !== '' ? ' ชำระภายใน '.th_date($d['inv_due'], ' ') : '').')</span>'
             : (($d['type'] ?? '') === 'quote' ? h(trim(($d['title'] ?? '') !== '' ? $d['title'] : strtok((string) ($d['q_vendor'] ?? ''), "\n"))).' <span class="gray_12">('.number_format(sb_quote_calc($d)['total'], 2).' บาท)</span>'
                 : (h($d['title'] ?? '') ?: '<span class="gray_12">'.h(mb_substr((string) ($d['body'] ?? ''), 0, 60)).'</span>')),
-            h(($d['type'] ?? '') === 'contract' ? strtok((string) ($d['ct_b'] ?? ''), "\n") : ($d['to'] ?? '')),
+            h(($d['type'] ?? '') === 'contract' ? strtok((string) ($d['ct_b'] ?? ''), "\n") : ($d['to'] ?? '')).($sbadge ?? ''),
             h(($d['type'] ?? '') === 'petition' ? ($d['sender'] ?? '') : ($d['sign_name'] ?? '')),
             [$pr.' '.edit_link(a_url('sb_letter', '&func=Edit&id='.rawurlencode($id))).' '.del_link(a_url('sb_letter', '&del='.rawurlencode($id))), ' align="center" style="white-space:nowrap" width="80"'],
         ], $i);
@@ -821,7 +833,14 @@ function sb_contract_print(array $d): string
     $box = fn($role, $name, $pos = '', $sig = '') => '<div><span class="r1">ลงชื่อ <span class="ln">'.($sig !== '' ? '<img class="sgimg sgn" src="'.h($sig).'" alt="" style="bottom:-.2cm"/>' : '').'</span> '.h($role).'</span>'
         .'<br>('.($name !== '' ? sb_t($name) : '<span style="display:inline-block;width:5cm"></span>').')'.($pos !== '' ? '<br>'.sb_lines($pos) : '').'</div>';
     $w = array_slice(array_values(array_filter(array_map('trim', explode("\n", $v('ct_w'))), 'strlen')), 0, 2);
-    $sigs = $box($la, $v('sign_name'), $v('sign_pos'), $sigA).$box($lb, $v('ct_b_rep') ?: $bName, $v('ct_b_pos'))
+    // ฝ่ายที่สองลงนามผ่านระบบแล้ว (ตรงกับสัญญาฉบับนี้)
+    $ps = function_exists('ct_party_sig') ? ct_party_sig($v('_id'), array_diff_key($d, ['_id' => 1])) : null;
+    $sigB = $box($lb, $v('ct_b_rep') ?: $bName, $v('ct_b_pos'), $ps['src'] ?? '');
+    if ($ps) {
+        $t = strtotime($ps['at']);
+        $sigB = substr($sigB, 0, -6).'<br><span style="font-size:12pt;color:#555">ลงนามผ่านระบบเมื่อ '.strip_tags(sb_date(date('Y-m-d', $t))).' เวลา '.sb_t(date('H:i', $t)).' น.</span></div>';
+    }
+    $sigs = $box($la, $v('sign_name'), $v('sign_pos'), $sigA).$sigB
         .$box('พยาน', $w[0] ?? '').$box('พยาน', $w[1] ?? '');
     return (($d['ct_logo'] ?? '1') !== '0' ? '<div class="c"><img src="'.h(rpt_logo()).'" alt="" style="height:2.5cm;margin-bottom:6pt"/></div>' : '')
         .'<div class="c b" style="font-size:20pt">สัญญา'.sb_t($title).'</div>'
@@ -1216,7 +1235,7 @@ function sb_print_out(string $id, array $d, ?string $bar): void
             $body = sb_invoice_print($d);
             break;
         case 'contract':
-            $body = sb_contract_print($d);
+            $body = sb_contract_print($d + ['_id' => $id]);
             break;
         default: // หนังสือภายนอก
             $encl = trim($v('encl'));

@@ -193,7 +193,7 @@ function st_schedule(array $S, bool $post): string
             }
             $e = $slots[$d.'-'.$p] ?? null;
             $c = $e ? tt_course_of($e, $room) : null;
-            $rows .= '<td style="background:'.$bg.'">'.($c ? '<div class="code" style="color:#22B38C">'.h($c['course_code']).'</div><div style="color:#C36BE0">'.h($c['course_name']).'</div><div style="font-size:13px;color:#E07B7B">'.h(tt_tlabel($c)).'</div>'
+            $rows .= '<td style="background:'.$bg.'">'.($c ? '<div class="code" style="color:#22B38C">'.h($c['course_code']).'</div><div style="color:#C36BE0">'.h($c['course_name']).'</div><div style="font-size:13px;color:#E07B7B">'.h(tt_tlabel($c, 'อ.')).'</div>'
                 .(($vs[$e['v']] ?? '') !== '' ? '<div class="mut" style="font-size:11px">'.h($vs[$e['v']]).'</div>' : '') : '').'</td>';
         }
         $rows .= '</tr>';

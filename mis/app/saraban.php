@@ -664,6 +664,7 @@ function sb_ct_cust_sel(string $cur): string
     $map = [];
     $opts = '<option value="">- ไม่เชื่อมกับผู้สมัคร (พิมพ์ข้อมูลเอง) -</option>';
     foreach (function_exists('cust_all') ? cust_all() : [] as $id => $c) {
+        $id = (string) $id; // รหัสตัวเลขล้วนกลายเป็น int เมื่อเป็นคีย์อาร์เรย์ — เทียบแบบข้อความ
         if (($c['status'] ?? '') !== 'active' && $id !== $cur) {
             continue;
         }

@@ -122,7 +122,7 @@ function cust_label(array $c): string
 function cust_taken(string $email, string $phone, string $except = ''): bool
 {
     foreach (cust_all() as $id => $c) {
-        if ($id === $except || ($c['status'] ?? '') === 'rejected') {
+        if ((string) $id === $except || ($c['status'] ?? '') === 'rejected') {
             continue;
         }
         if (($email !== '' && ($c['email'] ?? '') === $email) || ($phone !== '' && ($c['phone'] ?? '') === $phone)) {

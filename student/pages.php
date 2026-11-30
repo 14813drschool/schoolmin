@@ -66,7 +66,7 @@ function st_dash($v): string
 function st_photo(array $S): string
 {
     $u = \Gcms\Api::getAvatarUrl((int) $S['id']);
-    return $u ? $u.'?v='.substr(md5((string) $u.@filemtime(ROOT_PATH.DATA_FOLDER.'avatar/'.(int) $S['id'].'.jpg')), 0, 6) : school_logo_abs();
+    return $u ? $u.'?v='.substr(md5((string) $u.@filemtime(ROOT_PATH.DATA_FOLDER.'avatar/'.(int) $S['id'].'.jpg')), 0, 6) : '/mis/images/man_nopic.png';
 }
 
 function st_rows(string $kind, $r1, string $r2): array

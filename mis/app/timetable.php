@@ -1535,7 +1535,7 @@ function tt_print_out(string $kind, array $ids): void
         .'.ph{display:flex;align-items:center;gap:10px;margin-bottom:6px}.ph img{height:16mm}.t1{font-size:22pt;font-weight:bold;line-height:1.1}.t2{font-size:14pt}'
         .'table.g{width:100%;border-collapse:collapse;table-layout:fixed}table.g th,table.g td{border:1px solid #555;text-align:center;vertical-align:middle}'
         .'table.g th{font-size:15pt;line-height:1.1;padding:2px}table.g th.ht{background:#9E9E9E;color:#fff;font-weight:bold}table.g th.hp{background:#DCDCDC;color:#222;font-weight:normal}'
-        .'table.g th.hb{width:12mm;font-size:11pt;line-height:1}table.g th.dh{width:24mm}table.g th.hd{background:#9E9E9E;color:#fff;font-size:17pt}table.g th.dy{color:#fff;font-size:19pt;text-shadow:0 0 1px rgba(0,0,0,.25)}'
+        .'table.g th.hb{width:12mm;font-size:11pt;line-height:1}table.g th.dh{width:24mm}table.g th.hd{background:#9E9E9E;color:#fff;font-size:17pt}table.g th.dy{color:#fff;font-size:19pt}'
         .'table.g td{height:24mm;padding:1px 2px;line-height:1.05}.cd{font-weight:bold;font-size:18pt;color:#22B38C}.nm{font-size:17pt;color:#C36BE0}.tc{font-size:16pt;color:#E07B7B}.vn{font-size:13pt;font-style:italic;color:#777}'
         .'table.sm{border-collapse:collapse;margin-top:6px;font-size:13pt;min-width:60%}table.sm th,table.sm td{border:1px solid #888;padding:0 6px;line-height:1.15}table.sm th{background:#f2f3f4}.c{text-align:center}.r{text-align:right}'
         .'.smt{font-size:15pt;font-weight:bold;margin-top:6px}.smw .sm{margin-top:2px}.sme{font-size:14pt;color:#777}'

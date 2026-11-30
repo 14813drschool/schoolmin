@@ -253,6 +253,39 @@ function adm_grade_room(bool $post)
         }
     }
 
+    // ---------------------------------------------------------------- ดาวน์โหลดไฟล์ตัวอย่าง (dl=blank) / ไฟล์พร้อมข้อมูลเดิม (dl=data) — รูปแบบเดียวกับที่นำเข้าได้
+    if (in_array($_GET['dl'] ?? '', ['blank', 'data'], true)) {
+        $withData = $_GET['dl'] === 'data';
+        $xc = $cols ?: [['id' => 0, 'code' => 'ท00000', 'name' => 'ชื่อวิชา (แก้รหัส/ชื่อ/หน่วยกิตได้)', 'credit' => '1', 'type' => 1]];
+        $line = fn($a) => implode(',', array_map(fn($v) => '"'.str_replace('"', '""', (string) $v).'"', $a))."\r\n";
+        $pad = ['', '', '', ''];
+        $grp = [];
+        $last = null;
+        foreach ($xc as $c) {
+            $grp[] = $c['type'] !== $last ? (COURSE_TYPES[$c['type']] ?? '') : '';
+            $last = $c['type'];
+        }
+        $out = $line(array_merge(['ผลการเรียน ห้อง '.($rooms[$room] ?? '').' ภาคเรียนที่ '.$t.'/'.$y, '', '', ''], $grp))
+            .$line(array_merge(['เลขที่', 'รหัส', 'ชื่อ', 'สกุล'], array_column($xc, 'code')))
+            .$line(array_merge($pad, array_column($xc, 'name')))
+            .$line(array_merge($pad, array_column($xc, 'credit')))
+            .$line(array_merge($pad, array_fill(0, count($xc), '100')));
+        foreach ($studs as $st) {
+            $nm = preg_split('/\s+/u', trim((string) $st['name']), 2);
+            $r = [(string) ($st['number'] ?: ''), (string) $st['code'], $nm[0] ?? '', $nm[1] ?? ''];
+            foreach ($xc as $c) {
+                $r[] = $withData && $c['id'] ? ($cur[(int) $st['id']][$c['id']] ?? '') : '';
+            }
+            $out .= $line($r);
+        }
+        $fn = 'scores_'.$y.'-'.$t.'_room'.$room.($withData ? '_data' : '_template').'.csv';
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="'.$fn.'"');
+        header('Cache-Control: no-store');
+        echo "\xEF\xBB\xBF".$out;
+        return null;
+    }
+
     // ---------------------------------------------------------------- นำเข้า (เติมลงตาราง ยังไม่บันทึก)
     $imp = [];
     $impMsg = '';
@@ -347,8 +380,9 @@ function adm_grade_room(bool $post)
         .'.gr-box{width:983px;margin:0 auto 10px;text-align:left;border:1px solid #ddd;background:#fff;padding:8px 10px;box-sizing:border-box}</style>';
     $addCol = '<details class="gr-box"><summary style="cursor:pointer;color:#1F618D">+ เพิ่มรายวิชา (คอลัมน์) ที่ยังไม่มีในภาคเรียนนี้</summary><div style="padding-top:6px">รหัสวิชา <input type="text" id="grNc" style="width:80px"/> ชื่อวิชา <input type="text" id="grNn" style="width:200px"/> หน่วยกิต <input type="text" id="grNk" value="1" style="width:40px"/> '
         .'<select id="grNt"><option value="1">พื้นฐาน</option><option value="2">เพิ่มเติม</option></select> <button type="button" onclick="grAdd()">เพิ่มคอลัมน์</button> <span class="gray_12">รายวิชาจะถูกสร้างในภาคเรียนนี้ ระดับชั้น '.h($classes[$cls] ?? '-').' เมื่อกดบันทึก</span></div></details>';
-    $impBox = '<details class="gr-box"'.($act === 'import' ? '' : '').'><summary style="cursor:pointer;color:#1F618D">นำเข้าคะแนนทั้งห้องจากไฟล์ / วางจาก Excel</summary>'
+    $impBox = '<details class="gr-box" open><summary style="cursor:pointer;color:#1F618D">นำเข้าคะแนนทั้งห้องจากไฟล์ / วางจาก Excel</summary>'
         .'<form method="post" enctype="multipart/form-data" action="'.h($base.'&act=import').'" style="padding-top:6px"><div class="gray_12">รูปแบบเดียวกับตารางสรุปผลการเรียนรายห้อง: แถวรหัสวิชา (เช่น ท31101) แถวถัดไปเป็นชื่อวิชาและหน่วยกิต, แถวบนสุดเป็นกลุ่ม พื้นฐาน/เพิ่มเติม, มีคอลัมน์ "รหัส" (รหัสนักเรียน) — คอลัมน์อื่น เช่น ชื่อ เลขประจำตัวประชาชน รวม ร้อยละ เกรดเฉลี่ย ระบบไม่ใช้</div>'
+        .'<div style="margin:6px 0"><a href="'.h($base.'&dl=blank').'"><i class="fa fa-download"></i> ไฟล์ตัวอย่าง (รายชื่อห้องนี้ + รายวิชา ยังไม่มีคะแนน)</a> &nbsp;|&nbsp; <a href="'.h($base.'&dl=data').'" style="color:#1E8449"><i class="fa fa-download"></i> ไฟล์พร้อมคะแนนเดิมในระบบ (แก้แล้วนำเข้าเพื่ออัปเดต)</a></div>'
         .'<div style="margin:6px 0">ไฟล์ CSV <input type="file" name="file" accept=".csv,.txt,.tsv"/> หรือคัดลอกตารางทั้งหมด (รวมหัวตาราง) มาวางด้านล่าง</div><textarea name="paste" style="width:100%;height:90px;font-size:12px" placeholder="วางข้อมูลจาก Excel / Google Sheets ที่นี่"></textarea>'
         .'<div style="margin-top:6px"><input type="submit" value="อ่านข้อมูลใส่ตาราง (ยังไม่บันทึก)" class="general radius"/></div></form></details>';
     $js = '<script>(function(){var SC='.$scale.',PS='.PASS_SCORE.',TX=["ร","มส","มผ","ผ"];function th(v){return String(v).replace(/[๐-๙]/g,function(d){return "๐๑๒๓๔๕๖๗๘๙".indexOf(d)})}'

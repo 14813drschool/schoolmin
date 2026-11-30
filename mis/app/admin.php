@@ -1078,6 +1078,15 @@ function adm_grade_report(bool $post)
 function adm_approve(bool $post)
 {
     [$y, $t] = term();
+    // อนุมัติหลายรายวิชาพร้อมกัน (เลือกจากช่องติ๊ก เฉพาะรายวิชาที่ครูยืนยันแล้ว)
+    if ($post && isset($_POST['bulk_ok'])) {
+        foreach (array_unique(array_map('intval', (array) ($_POST['ids'] ?? []))) as $cid) {
+            if ($cid > 0 && md_get('ask', $cid) && !md_get('approved', $cid) && q1('SELECT 1 x FROM {course} WHERE `id`=? AND `year`=? AND `term`=?', [$cid, $y, $t])) {
+                md_set('approved', $cid, '', '', th_date('', ' '));
+            }
+        }
+        admin_done('approve');
+    }
     if (isset($_GET['ok'])) {
         md_set('approved', (int) $_GET['ok'], '', '', th_date('', ' '));
         admin_done('approve');
@@ -1097,9 +1106,12 @@ function adm_approve(bool $post)
         $dist = implode(' ', array_filter(array_map(fn($k) => isset($g[$k]) ? "$k:{$g[$k]}" : '', GRADE_COLS)));
         $act = $ok ? '<span style="color:#00AA00">อนุมัติแล้ว '.h($ok).'</span> <a href="'.a_url('approve', '&reject='.(int) $c['id']).'">ยกเลิก</a>'
             : ($ask ? '<a href="'.a_url('approve', '&ok='.(int) $c['id']).'" id="pinkgreenbtns">อนุมัติ</a> <a href="'.a_url('approve', '&reject='.(int) $c['id']).'">ส่งกลับแก้ไข</a>' : '<span class="gray_12">ยังไม่ส่งขออนุมัติ</span>');
-        $rows .= zrow([$i + 1, h($c['course_code'].' '.$c['course_name']), name_nbsp((string) $c['teacher']), [array_sum($g), ' align="center"'], h($dist), $ask ? h($ask) : '-', $act], $i);
+        $can = $ask && !$ok;
+        $rows .= zrow([[$can ? '<input type="checkbox" class="apv" name="ids[]" value="'.(int) $c['id'].'"/>' : '', ' align="center"'], $i + 1, h($c['course_code'].' '.$c['course_name']), name_nbsp((string) $c['teacher']), [array_sum($g), ' align="center"'], h($dist), $ask ? h($ask) : '-', $act], $i);
     }
-    return list_table('อนุมัติผลการเรียน ภาคเรียนที่ '.$t.'/'.$y, ['#', 'รายวิชา', 'ครูผู้สอน', 'นักเรียน', 'การกระจายเกรด', 'วันที่ขออนุมัติ', 'การอนุมัติ'], $rows);
+    $all = '<label style="white-space:nowrap"><input type="checkbox" onclick="document.querySelectorAll(\'input.apv\').forEach(function(x){x.checked=this.checked},this)"/> ทั้งหมด</label>';
+    $btn = '<input type="submit" name="bulk_ok" value="อนุมัติรายวิชาที่เลือก" class="general radius" style="height:26px" onclick="var n=document.querySelectorAll(\'input.apv:checked\').length;if(!n){alert(\'ยังไม่ได้เลือกรายวิชา\');return false}return misConfirm(this,\'อนุมัติผลการเรียน \'+n+\' รายวิชาที่เลือก?\')"/>';
+    return '<form method="post" action="'.h(a_url('approve')).'">'.list_table('อนุมัติผลการเรียน ภาคเรียนที่ '.$t.'/'.$y, [[$all, ' style="text-align:center;width:60px"'], '#', 'รายวิชา', 'ครูผู้สอน', 'นักเรียน', 'การกระจายเกรด', 'วันที่ขออนุมัติ', 'การอนุมัติ'], $rows, $btn).'</form>';
 }
 
 /* ================================================================ กิจการนักเรียน */

@@ -645,8 +645,10 @@ function auto_enroll(bool $force = false): void
     act_sync_courses();
     // นักเรียนที่ศึกษาอยู่ แยกตามระดับชั้น
     $byClass = [];
+    $byRoom = [];
     foreach (q('SELECT S.`id`, S.`class`, S.`room`, S.`number` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE U.`active`=1 AND S.`class`>0 AND S.`room`>0') as $s) {
         $byClass[(int) $s['class']][] = $s;
+        $byRoom[(int) $s['room']][] = $s;
     }
     if (!$byClass) {
         return;
@@ -725,7 +727,76 @@ function auto_enroll(bool $force = false): void
             foreach (array_chunk($vals, 300) as $chunk) {
                 q('INSERT INTO {grade} (`student_id`,`course_id`,`number`,`room`,`type`) VALUES '.implode(',', array_fill(0, count($chunk), '(?,?,?,?,1)')), array_merge(...$chunk));
             }
+            // 3) ลงทะเบียนตามห้องเรียน: รายวิชาที่ห้องนั้นลงทะเบียนไว้แล้ว หรืออยู่ในตารางเรียนของห้อง
+            //    นักเรียนทุกคนในห้องได้รายวิชานั้นอัตโนมัติ (รวมนักเรียนที่ย้ายเข้า/เพิ่มใหม่) — ยกเว้นคนที่ถอนออก และกิจกรรมพัฒนาผู้เรียน
+            auto_enroll_rooms($y, $t, $byRoom, $manual, $out);
         }
+    }
+}
+
+/** ลงทะเบียนรายวิชาตามห้องเรียนของภาคเรียน (ข้อ 3 ของ auto_enroll) */
+function auto_enroll_rooms(int $y, int $t, array $byRoom, array $manual, array $out): void
+{
+    $courses = q('SELECT `id`, `course_code`, `class` FROM {course} WHERE `year`=? AND `term`=? AND `type`<>9', [$y, $t]);
+    if (!$courses || !$byRoom) {
+        return;
+    }
+    $ids = array_map(fn($c) => (int) $c['id'], $courses);
+    $have = [];
+    $rooms = [];
+    $cls = array_column($courses, 'class', 'id');
+    $rcls = [];
+    foreach ($byRoom as $room => $ss) {
+        $rcls[$room] = (int) ($ss[0]['class'] ?? 0);
+    }
+    foreach (q('SELECT `course_id`, `student_id`, `room` FROM {grade} WHERE `course_id` IN ('.implode(',', $ids).')') as $g) {
+        $cid = (int) $g['course_id'];
+        $have[$cid][(int) $g['student_id']] = true;
+        // ห้องที่ลงทะเบียนไว้ (เฉพาะห้องของระดับชั้นเดียวกับรายวิชา — นักเรียนต่างชั้นที่ลงรายคนไม่ดึงทั้งห้อง)
+        if ((int) $g['room'] > 0 && (!(int) ($cls[$cid] ?? 0) || ($rcls[(int) $g['room']] ?? 0) === (int) $cls[$cid])) {
+            $rooms[$cid][(int) $g['room']] = true;
+        }
+    }
+    // ตารางเรียนของห้อง (รายวิชาในระบบ หรือช่องที่พิมพ์รหัสวิชาเอง)
+    if (function_exists('tt_all')) {
+        $byCode = [];
+        foreach ($courses as $c) {
+            if ((string) $c['course_code'] !== '') {
+                $byCode[(string) $c['course_code']][] = $c;
+            }
+        }
+        foreach (tt_all($y.'/'.$t) as $room => $slots) {
+            $rc = function_exists('tt_room_class') ? (int) tt_room_class((int) $room) : 0;
+            foreach ($slots as $e) {
+                if ((int) ($e['c'] ?? 0) > 0) {
+                    $rooms[(int) $e['c']][(int) $room] = true;
+                } elseif (!empty($e['x']['k']) && isset($byCode[(string) $e['x']['k']])) {
+                    $hit = array_values(array_filter($byCode[(string) $e['x']['k']], fn($c) => (int) $c['class'] === $rc));
+                    $hit = $hit ?: (count($byCode[(string) $e['x']['k']]) === 1 ? $byCode[(string) $e['x']['k']] : []);
+                    foreach ($hit as $c) {
+                        $rooms[(int) $c['id']][(int) $room] = true;
+                    }
+                }
+            }
+        }
+    }
+    $vals = [];
+    foreach ($rooms as $cid => $rs) {
+        if (isset($manual[$cid]) || !in_array($cid, $ids, true)) {
+            continue;
+        }
+        foreach (array_keys($rs) as $room) {
+            foreach ($byRoom[$room] ?? [] as $s) {
+                $sid = (int) $s['id'];
+                if (!isset($have[$cid][$sid]) && !isset($out[$cid][$sid])) {
+                    $vals[] = [$sid, $cid, $s['number'], $room];
+                    $have[$cid][$sid] = true;
+                }
+            }
+        }
+    }
+    foreach (array_chunk($vals, 300) as $chunk) {
+        q('INSERT INTO {grade} (`student_id`,`course_id`,`number`,`room`,`type`) VALUES '.implode(',', array_fill(0, count($chunk), '(?,?,?,?,1)')), array_merge(...$chunk));
     }
 }
 

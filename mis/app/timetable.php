@@ -171,7 +171,7 @@ function tt_cols(): array
 function tt_break_td(int $after, int $rows, string $style = ''): string
 {
     [$n] = tt_breaks()[$after];
-    return '<td class="brk" rowspan="'.$rows.'" style="background:#EEEEEE;text-align:center;vertical-align:middle;padding:0'.($style !== '' ? ';'.$style : '').'"><div style="writing-mode:vertical-rl;margin:0 auto;color:#555;font-weight:bold">'.h($n).'</div></td>';
+    return '<td class="brk" rowspan="'.$rows.'" style="background:#EEEEEE;text-align:center;vertical-align:middle;padding:0'.($style !== '' ? ';'.$style : '').'"><div style="writing-mode:vertical-rl;white-space:nowrap;margin:0 auto;color:#555;font-weight:bold">'.h($n).'</div></td>';
 }
 
 function tt_time_txt(string $s, string $e): string

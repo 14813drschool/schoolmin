@@ -164,6 +164,9 @@ function st_schedule(array $S, bool $post): string
     if (!$slots) {
         return '<div class="empty">"ระบบยังไม่มีข้อมูล กรุณาตรวจสอบข้อมูลรายวิชาที่ลงทะเบียน"</div>';
     }
+    if (isset($_GET['print'])) {
+        tt_print_out('student', [(int) $S['id']]); // พิมพ์รูปแบบเดียวกับที่ครูพิมพ์ตาราง
+    }
     $vs = tt_venues();
     $pers = tt_periods();
     $own = tt_stu_get((int) $S['id']); // ตารางรายบุคคล (แอดมินแก้ครู/วิชาเฉพาะคน เช่น ชุมนุม)
@@ -199,7 +202,8 @@ function st_schedule(array $S, bool $post): string
         $rows .= '</tr>';
         $first = false;
     }
-    return '<div class="tbw"><table class="tb tt" style="table-layout:fixed;min-width:760px"><tr class="cap"><th colspan="'.(count(tt_cols()) + 1).'">ตารางเรียน ชั้น '.h(class_room_short($S['class'], $S['room'])).' ภาคเรียนที่ '.st_ytl()[1].' ปีการศึกษา '.st_ytl()[0].'</th></tr>'.$head.'</tr>'.$rows.'</table></div>';
+    return '<div class="tbw"><table class="tb tt" style="table-layout:fixed;min-width:760px"><tr class="cap"><th colspan="'.(count(tt_cols()) + 1).'">ตารางเรียน ชั้น '.h(class_room_short($S['class'], $S['room'])).' ภาคเรียนที่ '.st_ytl()[1].' ปีการศึกษา '.st_ytl()[0].'</th></tr>'.$head.'</tr>'.$rows.'</table></div>'
+        .'<p style="margin:12px 0 0"><a class="btn info sm" href="?p=schedule&amp;print=1" target="_blank" rel="noopener"><i class="fa fa-print"></i> พิมพ์ตารางเรียน</a></p>';
 }
 
 /** คะแนนรายส่วนของนักเรียนในรายวิชา: [[รายการ, เต็ม, ได้], ...] */

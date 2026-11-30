@@ -1443,6 +1443,38 @@ function tt_print_out(string $kind, array $ids): void
                     $c = tt_course_of($e, $id) ?? [];
                     return tt_print_cell([['cd', h($c['course_code'] ?? '')], ['nm', h($c['course_name'] ?? '')], ['tc', h(tt_tlabel($c, 'อ.'))], ['vn', h($vs[$e['v']] ?? '')]]);
                 }, tt_print_summary($sum, 'ครูผู้สอน'));
+        } elseif ($kind === 'student') {
+            // ตารางเรียนของนักเรียน 1 คน (รูปแบบเดียวกับตารางของห้อง + การแก้ไขรายบุคคล)
+            $st = q1('SELECT S.`id`, S.`room`, S.`class`, S.`student_id`, U.`name` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`id`=?', [(int) $id]);
+            if (!$st) {
+                continue;
+            }
+            $room = (int) $st['room'];
+            $slots = $all[$room] ?? [];
+            $own = tt_stu_get((int) $st['id']);
+            $cells = [];
+            foreach (array_unique(array_merge(array_keys($slots), array_keys($own))) as $k) {
+                if ($c = tt_stu_cell($slots[$k] ?? null, $own[$k] ?? null, $room)) {
+                    $cells[$k] = $c;
+                }
+            }
+            $cnt = [];
+            foreach ($cells as $c) {
+                $key = $c['code'].'|'.$c['name'].'|'.$c['teacher'];
+                $cnt[$key] = [$c['code'], $c['name'], $c['teacher'], ($cnt[$key][3] ?? 0) + 1];
+            }
+            $sum = array_values($cnt);
+            usort($sum, fn($a, $b) => strcmp($a[0].$a[1].$a[2], $b[0].$b[1].$b[2]));
+            $pages .= tt_print_page('ตารางเรียน ชั้น '.(room_options()[$room] ?? room_short($room)),
+                'รหัส '.$st['student_id'].' '.$st['name'].(($adv[$room] ?? []) ? ' · ครูที่ปรึกษา '.implode(', ', $adv[$room]) : ''),
+                function ($slot) use ($cells, $slots, $vs) {
+                    $c = $cells[$slot] ?? null;
+                    if (!$c) {
+                        return '';
+                    }
+                    $e = $slots[$slot] ?? null;
+                    return tt_print_cell([['cd', h($c['code'])], ['nm', h($c['name'])], ['tc', h($c['teacher'])], ['vn', h($e ? ($vs[$e['v']] ?? '') : '')]]);
+                }, tt_print_summary($sum, 'ครูผู้สอน'));
         } elseif ($kind === 'teacher') {
             $id = (int) $id;
             $grid = tt_teacher_grid($id);

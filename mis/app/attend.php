@@ -728,7 +728,7 @@ function auto_enroll(bool $force = false): void
                 q('INSERT INTO {grade} (`student_id`,`course_id`,`number`,`room`,`type`) VALUES '.implode(',', array_fill(0, count($chunk), '(?,?,?,?,1)')), array_merge(...$chunk));
             }
             // 3) ลงทะเบียนตามห้องเรียน: รายวิชาที่ห้องนั้นลงทะเบียนไว้แล้ว หรืออยู่ในตารางเรียนของห้อง
-            //    นักเรียนทุกคนในห้องได้รายวิชานั้นอัตโนมัติ (รวมนักเรียนที่ย้ายเข้า/เพิ่มใหม่) — ยกเว้นคนที่ถอนออก และชุมนุม
+            //    นักเรียนทุกคนในห้องได้รายวิชานั้นอัตโนมัติ (รวมนักเรียนที่ย้ายเข้า/เพิ่มใหม่) — ยกเว้นคนที่ถอนออก
             auto_enroll_rooms($y, $t, $byRoom, $manual, $out);
         }
     }
@@ -737,8 +737,8 @@ function auto_enroll(bool $force = false): void
 /** ลงทะเบียนรายวิชาตามห้องเรียนของภาคเรียน (ข้อ 3 ของ auto_enroll) */
 function auto_enroll_rooms(int $y, int $t, array $byRoom, array $manual, array $out): void
 {
-    // รายวิชา + กิจกรรมที่ทุกคนในห้องต้องเรียน (ชุมนุมนักเรียนเลือกเองรายคน ไม่ลงทั้งห้อง)
-    $courses = q('SELECT `id`, `course_code`, `class` FROM {course} WHERE `year`=? AND `term`=? AND (`type`<>9 OR `course_name` NOT LIKE ?)', [$y, $t, '%ชุมนุม%']);
+    // รายวิชา + กิจกรรมพัฒนาผู้เรียนทุกประเภท (ชุมนุมเป็นรายวิชาเดียวของระดับชั้น ส่วนการเลือกชุมนุมแยกเก็บที่ระบบลงทะเบียนชุมนุม)
+    $courses = q('SELECT `id`, `course_code`, `class` FROM {course} WHERE `year`=? AND `term`=?', [$y, $t]);
     if (!$courses || !$byRoom) {
         return;
     }

@@ -164,9 +164,9 @@ function st_schedule(array $S, bool $post): string
     if (!$slots) {
         return '<div class="empty">"ระบบยังไม่มีข้อมูล กรุณาตรวจสอบข้อมูลรายวิชาที่ลงทะเบียน"</div>';
     }
-    $cs = tt_courses();
     $vs = tt_venues();
     $pers = tt_periods();
+    $own = tt_stu_get((int) $S['id']); // ตารางรายบุคคล (แอดมินแก้ครู/วิชาเฉพาะคน เช่น ชุมนุม)
     // หัวตาราง: เวลา (เทาเข้ม) / คาบที่ (เทาอ่อน)
     $head = '<tr><th rowspan="2" style="background:#9E9E9E;color:#fff;width:86px">วัน/เวลา</th>';
     $h2 = '';
@@ -192,9 +192,9 @@ function st_schedule(array $S, bool $post): string
                 continue;
             }
             $e = $slots[$d.'-'.$p] ?? null;
-            $c = $e ? tt_course_of($e, $room) : null;
-            $rows .= '<td style="background:'.$bg.'">'.($c ? '<div class="code" style="color:#22B38C">'.h($c['course_code']).'</div><div style="color:#C36BE0">'.h($c['course_name']).'</div><div style="font-size:13px;color:#E07B7B">'.h(tt_tlabel($c, 'อ.')).'</div>'
-                .(($vs[$e['v']] ?? '') !== '' ? '<div class="mut" style="font-size:11px">'.h($vs[$e['v']]).'</div>' : '') : '').'</td>';
+            $c = tt_stu_cell($e, $own[$d.'-'.$p] ?? null, $room);
+            $rows .= '<td style="background:'.$bg.'">'.($c ? '<div class="code" style="color:#22B38C">'.h($c['code']).'</div><div style="color:#C36BE0">'.h($c['name']).'</div><div style="font-size:13px;color:#E07B7B">'.h($c['teacher']).'</div>'
+                .($e && ($vs[$e['v']] ?? '') !== '' ? '<div class="mut" style="font-size:11px">'.h($vs[$e['v']]).'</div>' : '') : '').'</td>';
         }
         $rows .= '</tr>';
         $first = false;

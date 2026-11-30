@@ -556,6 +556,9 @@ function adm_timetable(bool $post)
     if (!tt_can_edit()) {
         return ['จัดตารางเรียน', msg_box('การจัดตารางเรียนทำได้เฉพาะผู้ดูแลระบบและฝ่ายวิชาการ — ครูพิมพ์ตารางได้ที่เมนู "ตารางสอน"', false)];
     }
+    if (($_GET['view'] ?? '') === 'stu') {
+        return tt_stu_page($post);
+    }
     $view = ($_GET['view'] ?? '') === 'teacher' ? 'teacher' : 'room';
     $rooms = room_options();
     $teachers = personnel_options();
@@ -627,6 +630,7 @@ function adm_timetable(bool $post)
         .($prev !== null ? '<a class="tt-nav" href="'.h(a_url('timetable', '&view='.$view.'&id='.$prev)).'" title="ก่อนหน้า">‹</a>' : '<span class="tt-nav off">‹</span>')
         .'<select name="id" onchange="this.form.submit()" style="height:28px;min-width:230px;font-size:14px">'.$opts.'</select>'
         .($next !== null ? '<a class="tt-nav" href="'.h(a_url('timetable', '&view='.$view.'&id='.$next)).'" title="ถัดไป">›</a>' : '<span class="tt-nav off">›</span>').'</form>'
+        .($view === 'room' ? '<a href="'.h(a_url('timetable', '&view=stu&id='.$id)).'" class="tt-tab">ตารางรายบุคคล</a>' : '')
         .'<span style="float:right"><a class="tt-btn" target="_blank" href="'.h($printUrl).'">🖨 พิมพ์ตารางนี้</a> <a class="tt-btn" href="'.h(a_url('room_tt')).'">พิมพ์หลายตาราง</a></span></div>';
 
     // ตัวเลือกในแต่ละช่อง
@@ -762,6 +766,214 @@ function adm_timetable(bool $post)
     $side = '<div class="tt-sum"><div class="tt-sh">รายวิชาของ'.h($who).' ภาคเรียน '.h(yt()).'</div><table>'.$sumHead.($summary ?: '<tr><td colspan="4" class="c gray_12">ยังไม่มีรายวิชา — เพิ่มรายวิชาและลงทะเบียนเรียนก่อน</td></tr>').'</table>'
         .'<div class="gray_12" style="padding:6px 8px">ควรจัด = ชั่วโมงต่อภาค ÷ 20 สัปดาห์ (หรือหน่วยกิต × 2) · สีแดง = ยังจัดไม่ครบ / เกิน</div></div>';
     return ['จัดตารางเรียน', tt_css().saved_msg().$confHtml.$err.'<div class="tt-box">'.$top.$tools.$form.$side.'</div>'.$dl.tt_js()];
+}
+
+/* ---------------------------------------------------------------- ตารางเรียนรายบุคคล (แก้ครู/วิชาเฉพาะนักเรียนบางคน เช่น ชุมนุม)
+ * md: kind=tt_stu, r1=รหัสนักเรียน(id), r2=ปี/ภาค, r3=ช่อง(วัน-คาบ), value={"k":รหัส,"n":ชื่อวิชา,"t":ครู} — ช่องที่เว้นว่าง = ใช้ค่าของห้อง */
+
+function tt_stu_clean($o): ?array
+{
+    if (!is_array($o)) {
+        return null;
+    }
+    $v = ['k' => mb_substr(trim((string) ($o['k'] ?? '')), 0, 20), 'n' => mb_substr(trim((string) ($o['n'] ?? '')), 0, 60), 't' => mb_substr(trim(preg_replace('/\s+/u', ' ', (string) ($o['t'] ?? ''))), 0, 60)];
+    return $v['k'] === '' && $v['n'] === '' && $v['t'] === '' ? null : $v;
+}
+
+/** การแก้ไขรายบุคคลของนักเรียน [slot => [k,n,t]] (ภาคเรียนที่เลือกดู) */
+function tt_stu_get(int $sid, ?string $yt = null): array
+{
+    $o = [];
+    foreach (md_rows('tt_stu', (string) $sid, $yt ?? yt()) as $r) {
+        if ($v = tt_stu_clean(json_decode((string) $r['value'], true))) {
+            $o[(string) $r['r3']] = $v;
+        }
+    }
+    return $o;
+}
+
+function tt_stu_put(int $sid, string $slot, ?array $v): void
+{
+    $v = tt_stu_clean($v);
+    md_set('tt_stu', (string) $sid, yt(), $slot, $v ? json_encode($v, JSON_UNESCAPED_UNICODE) : null);
+}
+
+/** ช่องที่นักเรียนเห็นจริง: ค่าของห้อง + การแก้ไขรายบุคคล → ['code','name','teacher'(ข้อความแสดง),'own'(มีแก้รายบุคคล)] หรือ null */
+function tt_stu_cell(?array $e, ?array $ov, int $room, string $pre = 'อ.'): ?array
+{
+    $c = $e ? tt_course_of($e, $room) : null;
+    if (!$c && !$ov) {
+        return null;
+    }
+    return ['code' => ($ov['k'] ?? '') !== '' ? $ov['k'] : (string) ($c['course_code'] ?? ''), 'name' => ($ov['n'] ?? '') !== '' ? $ov['n'] : (string) ($c['course_name'] ?? ''),
+        'teacher' => ($ov['t'] ?? '') !== '' ? $ov['t'] : tt_tlabel($c, $pre), 'own' => (bool) $ov];
+}
+
+function tt_room_students(int $room): array
+{
+    return q('SELECT S.`id`, S.`student_id` code, S.`number`, U.`name` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`room`=? AND U.`active`=1 ORDER BY S.`number`, S.`student_id`', [$room]);
+}
+
+/** หน้าตั้งค่าตารางเรียนรายบุคคลของห้อง (?view=stu&id=ห้อง[&sid=นักเรียน][&k=วิชา]) */
+function tt_stu_page(bool $post): array
+{
+    $rooms = room_options();
+    $room = (int) ($_GET['id'] ?? 0);
+    if (!isset($rooms[$room])) {
+        $room = (int) array_key_first($rooms);
+    }
+    $base = tt_all()[$room] ?? [];
+    $studs = [];
+    foreach (tt_room_students($room) as $s) {
+        $studs[(int) $s['id']] = $s;
+    }
+    $sid = (int) ($_GET['sid'] ?? 0);
+    $sid = isset($studs[$sid]) ? $sid : 0;
+    $url = fn($x = '') => a_url('timetable', '&view=stu&id='.$room.$x);
+    // วิชาในตารางของห้อง (รวมช่องของวิชาเดียวกัน)
+    $subj = [];
+    foreach (tt_days() as $d => $dn) {
+        foreach (tt_cols() as [$kk, $p]) {
+            $e = $kk === 'b' ? null : ($base[$d.'-'.$p] ?? null);
+            if ($kk === 'b' || !$e) {
+                continue;
+            }
+            $key = tt_ekey($e);
+            $c = tt_course_of($e, $room);
+            $subj[$key] ??= ['c' => $c, 'slots' => []];
+            $subj[$key]['slots'][] = $d.'-'.$p;
+        }
+    }
+    $k = (string) ($_GET['k'] ?? '');
+    if ($post) {
+        $mode = (string) ($_POST['mode'] ?? '');
+        if ($mode === 'subj' && isset($subj[$k])) {
+            foreach ($studs as $id => $s) {
+                $t = (string) ($_POST['t'][$id] ?? '');
+                $n = (string) ($_POST['n'][$id] ?? '');
+                foreach ($subj[$k]['slots'] as $slot) {
+                    $cur = tt_stu_get($id)[$slot] ?? [];
+                    tt_stu_put($id, $slot, ['k' => $cur['k'] ?? '', 'n' => $n, 't' => $t]);
+                }
+            }
+            redirect($url('&k='.rawurlencode($k).'&msg=saved'));
+        }
+        if ($mode === 'stu' && $sid) {
+            $to = array_values(array_unique(array_merge([$sid], array_filter(array_map('intval', (array) ($_POST['also'] ?? [])), fn($x) => isset($studs[$x])))));
+            foreach ($to as $id) {
+                foreach (tt_days() as $d => $dn) {
+                    foreach (tt_cols() as [$kk, $p]) {
+                        if ($kk === 'b') {
+                            continue;
+                        }
+                        $slot = $d.'-'.$p;
+                        tt_stu_put($id, $slot, ['k' => $_POST['k'][$slot] ?? '', 'n' => $_POST['n'][$slot] ?? '', 't' => $_POST['t'][$slot] ?? '']);
+                    }
+                }
+            }
+            redirect($url('&sid='.$sid.'&msg=saved'.(count($to) > 1 ? '&n2='.(count($to) - 1) : '')));
+        }
+    }
+    if (isset($_GET['reset']) && $sid) {
+        foreach (array_keys(tt_stu_get($sid)) as $slot) {
+            tt_stu_put($sid, (string) $slot, null);
+        }
+        redirect($url('&sid='.$sid.'&msg=saved'));
+    }
+    $ovAll = [];
+    foreach ($studs ? md_rows('tt_stu', array_keys($studs), yt()) : [] as $r) {
+        if ($v = tt_stu_clean(json_decode((string) $r['value'], true))) {
+            $ovAll[(int) $r['r1']][(string) $r['r3']] = $v;
+        }
+    }
+    $opts = '';
+    foreach ($rooms as $rid => $rn) {
+        $opts .= '<option value="'.(int) $rid.'"'.($rid === $room ? ' selected' : '').'>'.h($rn).'</option>';
+    }
+    $top = '<div class="tt-top"><a href="'.h(a_url('timetable', '&view=room&id='.$room)).'" class="tt-tab">จัดรายห้องเรียน</a><a href="'.h(a_url('timetable', '&view=teacher')).'" class="tt-tab">จัดรายครู</a><a href="'.h($url()).'" class="tt-tab on">ตารางรายบุคคล</a>'
+        .'<form method="get" action="index.php" style="display:inline-block;margin-left:14px"><input type="hidden" name="module" value="admin"/><input type="hidden" name="option" value="timetable"/><input type="hidden" name="view" value="stu"/>'
+        .'<select name="id" onchange="this.form.submit()" style="height:28px;min-width:230px;font-size:14px">'.$opts.'</select></form></div>';
+    $note = '<div class="gray_12" style="padding:6px 2px 10px">ตารางของนักเรียนแต่ละคนดึงจากตารางของห้องเรียน — แก้เฉพาะช่องที่นักเรียนคนนั้นเรียนต่างจากห้อง (เช่น ชุมนุมคนละครู) ช่องที่เว้นว่าง = ใช้ค่าของห้อง · แสดงในหน้าตารางเรียนของนักเรียนคนนั้น</div>';
+    $dl = '<datalist id="ttppl">';
+    foreach (personnel_options() as $n) {
+        $dl .= '<option value="'.h((string) $n).'">';
+    }
+    $dl .= '</datalist>';
+    $css = '<style>.ts-t{width:100%;border-collapse:collapse;background:#fff;font-size:13px}.ts-t th{background:#5b9aa0;color:#fff;padding:5px;border:1px solid #ccc;font-weight:normal}.ts-t td{border:1px solid #ddd;padding:4px 6px;vertical-align:top}'
+        .'.ts-t input[type=text]{width:100%;box-sizing:border-box;height:24px;font-size:12px;border:1px solid #bbb;border-radius:3px;padding:0 4px}.ts-t .own{background:#FEF5E7}.ts-b{font-size:11px;color:#777;line-height:1.3;margin-bottom:3px}'
+        .'.ts-tag{display:inline-block;background:#F39C12;color:#fff;border-radius:3px;font-size:11px;padding:0 5px}.ts-box{text-align:left;background:#fff;border:1px solid #ddd;border-radius:4px;padding:10px 12px;margin-bottom:10px}.ts-box h3{margin:0 0 8px;font-size:15px;color:#1F618D}</style>';
+    $save = fn($l = 'บันทึก') => '<div class="tt-bar"><a href="javascript:void(0)" onclick="this.closest(\'form\').submit()" id="pinkgreenbtns"><img src="../icon_tools/vec_add_white.png" border="0" height="16"/> '.$l.'</a></div>';
+
+    if ($sid) { // ---- ตารางของนักเรียน 1 คน
+        $s = $studs[$sid];
+        $ov = $ovAll[$sid] ?? [];
+        $head = '<tr><th style="width:70px">วัน / คาบ</th>';
+        foreach (tt_cols() as [$kk, $p]) {
+            $head .= $kk === 'b' ? '' : '<th>'.tt_period_label($p).'</th>';
+        }
+        $rows = '';
+        foreach (tt_days() as $d => $dn) {
+            $rows .= '<tr><th style="background:'.(TT_DAY_COLOR[$d] ?? '#ccc').';color:#333">'.h($dn).'</th>';
+            foreach (tt_cols() as [$kk, $p]) {
+                if ($kk === 'b') {
+                    continue;
+                }
+                $slot = $d.'-'.$p;
+                $c = isset($base[$slot]) ? tt_course_of($base[$slot], $room) : null;
+                $o = $ov[$slot] ?? [];
+                $rows .= '<td'.($o ? ' class="own"' : '').'><div class="ts-b">'.($c ? h(trim($c['course_code'].' '.$c['course_name'])).'<br>'.h(tt_tlabel($c, 'อ.')) : '- ว่าง -').'</div>'
+                    .'<input type="text" name="k['.$slot.']" value="'.h($o['k'] ?? '').'" placeholder="รหัส" maxlength="20"/>'
+                    .'<input type="text" name="n['.$slot.']" value="'.h($o['n'] ?? '').'" placeholder="ชื่อวิชา" maxlength="60" style="margin-top:2px"/>'
+                    .'<input type="text" name="t['.$slot.']" value="'.h($o['t'] ?? '').'" placeholder="ครู" maxlength="60" list="ttppl" style="margin-top:2px"/></td>';
+            }
+            $rows .= '</tr>';
+        }
+        $also = '';
+        foreach ($studs as $id => $x) {
+            if ($id !== $sid) {
+                $also .= '<label style="display:inline-block;width:235px;padding:2px 0"><input type="checkbox" name="also[]" value="'.$id.'"/> '.h(($x['number'] ?: '-').'. '.$x['name']).(isset($ovAll[$id]) ? ' <span class="ts-tag">แก้แล้ว</span>' : '').'</label>';
+            }
+        }
+        $msg = isset($_GET['n2']) ? msg_box('นำการแก้ไขไปใช้กับนักเรียนอีก '.(int) $_GET['n2'].' คนแล้ว') : '';
+        $body = '<div class="ts-box"><h3>ตารางเรียนรายบุคคล: '.h($s['code'].' '.$s['name']).' (เลขที่ '.h((string) ($s['number'] ?: '-')).') — ห้อง '.h($rooms[$room]).'</h3>'
+            .'<a href="'.h($url()).'">‹ กลับรายชื่อนักเรียน</a>'.($ov ? ' &nbsp;|&nbsp; <a href="'.h($url('&sid='.$sid.'&reset=1')).'" style="color:#c0392b" onclick="return confirm(\'ล้างการแก้ไขรายบุคคลของนักเรียนคนนี้ (กลับไปใช้ตารางของห้อง)?\')">ล้างการแก้ไขของคนนี้</a>' : '').'</div>'
+            .'<form method="post" action="'.h($url('&sid='.$sid)).'"><input type="hidden" name="mode" value="stu"/><div class="tt-wrap"><table class="ts-t">'.$head.'</tr>'.$rows.'</table></div>'
+            .'<details class="ts-box" style="margin-top:10px"><summary style="cursor:pointer;color:#1F618D">นำการแก้ไขนี้ไปใช้กับนักเรียนคนอื่นในห้องด้วย (แทนที่การแก้ไขเดิมของคนที่เลือก)</summary><div style="padding-top:6px">'.($also ?: '-').'</div></details>'
+            .$save('บันทึกตารางของนักเรียนคนนี้').'</form>';
+        return ['ตารางเรียนรายบุคคล', tt_css().$css.$msg.'<div class="tt-box">'.$top.$note.$body.'</div>'.$dl];
+    }
+
+    // ---- แก้ครูรายคนตามวิชา + รายชื่อนักเรียน
+    $sopt = '<option value="">- เลือกวิชาในตารางของห้อง -</option>';
+    foreach ($subj as $key => $x) {
+        $sopt .= '<option value="'.h($key).'"'.($key === $k ? ' selected' : '').'>'.h(trim($x['c']['course_code'].' '.$x['c']['course_name']).' ('.tt_tlabel($x['c'], 'อ.').') — '.count($x['slots']).' คาบ').'</option>';
+    }
+    $bySubj = '<div class="ts-box"><h3>แก้ครูรายคนตามวิชา (เช่น ชุมนุม)</h3><form method="get" action="index.php"><input type="hidden" name="module" value="admin"/><input type="hidden" name="option" value="timetable"/><input type="hidden" name="view" value="stu"/><input type="hidden" name="id" value="'.$room.'"/>'
+        .'<select name="k" onchange="this.form.submit()" style="height:28px;min-width:420px">'.$sopt.'</select></form>';
+    if (isset($subj[$k])) {
+        $x = $subj[$k];
+        $tr = '';
+        foreach ($studs as $id => $s) {
+            $o = $ovAll[$id][$x['slots'][0]] ?? [];
+            $tr .= '<tr'.($o ? ' class="own"' : '').'><td style="text-align:center">'.h((string) ($s['number'] ?: '-')).'</td><td>'.h($s['code']).'</td><td style="white-space:nowrap"><a href="'.h($url('&sid='.$id)).'">'.h($s['name']).'</a></td>'
+                .'<td><input type="text" name="t['.$id.']" value="'.h($o['t'] ?? '').'" placeholder="'.h(tt_tlabel($x['c'], 'อ.')).'" list="ttppl" maxlength="60"/></td>'
+                .'<td><input type="text" name="n['.$id.']" value="'.h($o['n'] ?? '').'" placeholder="'.h((string) $x['c']['course_name']).'" maxlength="60"/></td></tr>';
+        }
+        $bySubj .= '<form method="post" action="'.h($url('&k='.rawurlencode($k))).'" style="margin-top:8px"><input type="hidden" name="mode" value="subj"/>'
+            .'<div class="gray_12" style="margin-bottom:4px">คาบที่ใช้: '.h(implode(', ', array_map('tt_slot_text', $x['slots']))).' — เว้นว่าง = ใช้ครู/ชื่อวิชาตามตารางของห้อง</div>'
+            .'<table class="ts-t"><tr><th style="width:50px">เลขที่</th><th style="width:90px">รหัส</th><th>ชื่อ - สกุล</th><th style="width:250px">ครู (รายคน)</th><th style="width:230px">ชื่อวิชา/ชุมนุม (รายคน)</th></tr>'
+            .($tr ?: '<tr><td colspan="5" style="text-align:center">ไม่มีนักเรียนในห้องนี้</td></tr>').'</table>'.$save().'</form>';
+    }
+    $bySubj .= '</div>';
+    $list = '';
+    foreach ($studs as $id => $s) {
+        $n = count($ovAll[$id] ?? []);
+        $list .= '<tr><td style="text-align:center">'.h((string) ($s['number'] ?: '-')).'</td><td>'.h($s['code']).'</td><td>'.h($s['name']).'</td><td style="text-align:center">'.($n ? '<span class="ts-tag">แก้ '.$n.' ช่อง</span>' : '<span class="gray_12">ตามห้อง</span>').'</td>'
+            .'<td style="text-align:center"><a href="'.h($url('&sid='.$id)).'">ตั้งค่าตาราง</a></td></tr>';
+    }
+    $stuBox = '<div class="ts-box"><h3>นักเรียนในห้อง '.h($rooms[$room]).' ('.count($studs).' คน)</h3><table class="ts-t"><tr><th style="width:50px">เลขที่</th><th style="width:90px">รหัส</th><th>ชื่อ - สกุล</th><th style="width:120px">ตารางรายบุคคล</th><th style="width:110px"></th></tr>'
+        .($list ?: '<tr><td colspan="5" style="text-align:center">ไม่มีนักเรียนในห้องนี้</td></tr>').'</table></div>';
+    return ['ตารางเรียนรายบุคคล', tt_css().$css.'<div class="tt-box">'.$top.$note.($base ? $bySubj : msg_box('ห้องนี้ยังไม่ได้จัดตารางเรียน — จัดตารางของห้องก่อน', false)).$stuBox.'</div>'.$dl];
 }
 
 /* ---------------------------------------------------------------- สำรอง / คัดลอก / นำเข้า (รายห้อง) */

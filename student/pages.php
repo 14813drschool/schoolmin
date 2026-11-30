@@ -255,6 +255,13 @@ function st_subject(array $S, bool $post): string
     return $o !== '' ? $o : '<div class="empty">"ระบบยังไม่มีข้อมูล กรุณาตรวจสอบข้อมูลรายวิชาที่ลงทะเบียน"</div>';
 }
 
+/** ครูประจำวิชา/ครูประจำชั้นกดยืนยันผลการเรียนของรายวิชา (ห้องของนักเรียน) แล้ว หรืออนุมัติแล้ว */
+function st_confirmed(array $c): bool
+{
+    $cid = (int) $c['id'];
+    return md_get('approved', $cid) !== null || md_get('ask', $cid) !== null || md_get('ask', $cid, (int) ($c['groom'] ?? 0)) !== null;
+}
+
 /** ครูประจำวิชาตามตารางเรียนของนักเรียนในภาคเรียนนั้น [รหัสวิชา => "อ.ชื่อ"] (รวมชื่อครูที่กำหนดในหน้าจัดตาราง และตารางรายบุคคล) */
 function st_tt_teachers(int $sid, int $room, int $y, int $t): array
 {
@@ -314,6 +321,11 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
         $full = array_sum(array_column($parts, 1));
         $got = array_filter(array_column($parts, 2), fn($v) => $v !== null);
         $approved = $past || md_get('approved', (int) $c['id']) !== null;
+        // ครูยังไม่กดยืนยันผลการเรียน: ไม่แสดงคะแนนที่ได้ (แสดงเป็นขีด) จนกว่าจะยืนยัน/อนุมัติ
+        if (!$approved && !st_confirmed($c)) {
+            $got = [];
+            $parts = array_map(fn($x) => [$x[0], $x[1], null], $parts);
+        }
         $id = 'mc'.(int) $c['id'];
         $rows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($ttT[(string) $c['course_code']] ?? $tname((string) ($c['teacher'] ?? ''))).'</td>'
             .'<td class="c">'.st_n($full ?: null).'</td><td class="c">'.($got ? st_n(array_sum($got)) : '-').'</td><td class="c"><b>'.($approved && $c['grade'] !== '' ? h($c['grade']) : '-').'</b></td>'
@@ -336,6 +348,9 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
             $hr = $hrs[(int) $c['gid']] ?? null;
             $approved = $past || md_get('approved', (int) $c['id']) !== null;
             $res = $approved ? (string) ($c['grade'] ?? '') : '';
+            if (!$approved && !st_confirmed($c)) {
+                $hr = null; // ยังไม่ยืนยัน: ไม่แสดงชั่วโมงที่เข้าร่วม
+            }
             $who = (string) ($c['teacher'] ?? '') !== '' ? $tname((string) $c['teacher']) : ($adv ? implode(', ', array_map($tname, $adv)).' (ครูที่ปรึกษา)' : '-');
             $arows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($who).'</td>'
                 .'<td class="c">'.($full ?: '-').'</td><td class="c">'.($need !== null ? st_n($need) : '-').'</td><td class="c">'.($hr !== null && $hr !== '' ? st_n((float) $hr) : '-').'</td>'

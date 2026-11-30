@@ -356,9 +356,16 @@ function render_admin(string $title, string $content, string $module): void
     render_page($title, admin_css().$js.$content, '');
 }
 
+/** แจ้งเตือนบุคลากร: สัญญาที่รอลงนามเป็นพยาน */
+function ct_wit_notice(): string
+{
+    $n = function_exists('ct_wit_pending') && me() ? ct_wit_pending('p:'.(int) me()['id']) : 0;
+    return $n ? msg_box('มีหนังสือสัญญารอท่านลงนามเป็นพยาน '.$n.' ฉบับ — <a href="?module=task&amp;option=ct_witness"><b>อ่านและลงนาม</b></a>', false) : '';
+}
+
 function admin_home(): string
 {
-    $news = admin_news_box();
+    $news = admin_news_box().ct_wit_notice();
     $tiles = '';
     $boxes = '';
     $mine = user_modules();
@@ -1373,7 +1380,7 @@ function adm_password(bool $post)
 /** หน้าแรกของครู: ข่าวประกาศ และทางกลับหน้าผู้ดูแลระบบ */
 function rows_index_()
 {
-    $top = admin_news_box();
+    $top = admin_news_box().ct_wit_notice();
     if (is_admin()) {
         $top .= '<div style="width:983px;margin:0 auto 6px;text-align:right">'.btn('กลับหน้าผู้ดูแลระบบ', 'index.php?admin=1', 'cog').'</div>';
     }

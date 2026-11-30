@@ -54,21 +54,7 @@ function cu_contracts(string $cid): array
 /** แผ่นวาดลายเซ็น (เมาส์/นิ้ว/ปากกา) — ส่งเป็น PNG (ตัดขอบว่าง) ในช่อง hidden $field ตอนกดส่งฟอร์ม */
 function cu_sig_pad(string $field, string $id = 'sigpad'): string
 {
-    return '<div class="sigw"><canvas id="'.h($id).'" class="sigc"></canvas><div class="sigbar"><span class="mut" style="font-size:13px">เซ็นชื่อในกรอบด้วยนิ้ว ปากกา หรือเมาส์</span>'
-        .'<button type="button" class="btn sm lt" data-clear="'.h($id).'"><i class="fa fa-eraser"></i> ล้าง</button></div><input type="hidden" name="'.h($field).'" data-pad="'.h($id).'"></div>'
-        .'<script>(function(){var c=document.getElementById('.json_encode($id).');if(!c||c._ok)return;c._ok=1;var x=c.getContext("2d"),dr=false,used=false,lx=0,ly=0;'
-        .'function fit(){var r=c.getBoundingClientRect(),d=window.devicePixelRatio||1,img=used?c.toDataURL():null;c.width=r.width*d;c.height=r.height*d;x.setTransform(d,0,0,d,0,0);x.lineWidth=2.4;x.lineCap="round";x.lineJoin="round";x.strokeStyle="#0B2E8A";'
-        .'if(img){var i=new Image();i.onload=function(){x.drawImage(i,0,0,r.width,r.height);};i.src=img;}}fit();window.addEventListener("resize",fit);'
-        .'function pt(e){var r=c.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}'
-        .'c.addEventListener("pointerdown",function(e){dr=true;used=true;c.setPointerCapture(e.pointerId);var p=pt(e);lx=p[0];ly=p[1];x.beginPath();x.arc(lx,ly,1.1,0,7);x.fillStyle="#0B2E8A";x.fill();e.preventDefault();});'
-        .'c.addEventListener("pointermove",function(e){if(!dr)return;var p=pt(e);x.beginPath();x.moveTo(lx,ly);x.lineTo(p[0],p[1]);x.stroke();lx=p[0];ly=p[1];e.preventDefault();});'
-        .'["pointerup","pointercancel","pointerleave"].forEach(function(t){c.addEventListener(t,function(){dr=false;});});'
-        .'document.querySelector("[data-clear=\""+c.id+"\"]").addEventListener("click",function(){x.clearRect(0,0,c.width,c.height);used=false;});'
-        // ตัดขอบว่างแล้วส่งเป็น PNG
-        .'c.exportPng=function(){if(!used)return "";var w=c.width,h=c.height,d=x.getImageData(0,0,w,h).data,a=w,b=h,e=-1,f=-1;for(var yy=0;yy<h;yy++)for(var xx=0;xx<w;xx++){if(d[(yy*w+xx)*4+3]>8){if(xx<a)a=xx;if(xx>e)e=xx;if(yy<b)b=yy;if(yy>f)f=yy;}}'
-        .'if(e<0)return "";var m=6;a=Math.max(0,a-m);b=Math.max(0,b-m);e=Math.min(w-1,e+m);f=Math.min(h-1,f+m);var o=document.createElement("canvas");o.width=e-a+1;o.height=f-b+1;o.getContext("2d").drawImage(c,a,b,o.width,o.height,0,0,o.width,o.height);'
-        .'if(o.width>1400){var s=1400/o.width,o2=document.createElement("canvas");o2.width=1400;o2.height=Math.round(o.height*s);o2.getContext("2d").drawImage(o,0,0,o2.width,o2.height);o=o2;}return o.toDataURL("image/png");};'
-        .'var fm=c.closest("form");if(fm)fm.addEventListener("submit",function(){var h=fm.querySelector("[data-pad=\""+c.id+"\"]");if(h)h.value=c.exportPng();});})();</script>';
+    return sig_pad($field, $id);
 }
 
 /** หน้าอ่านและลงนามสัญญา */
@@ -149,6 +135,54 @@ function cu_sign_page(array $C, string $docId, array $doc): void
         .'document.getElementById("signf").addEventListener("submit",function(e){var u=document.querySelector("input[name=use]:checked")||document.querySelector("input[name=use]");if(u&&u.value==="draw"){var c=document.getElementById("sigpad");if(!c||!c.exportPng()){e.preventDefault();alert("กรุณาวาดลายเซ็นก่อนกดลงนาม");}}});})();</script>';
     cu_doc('contracts', $title, $css.$flash.$state.st_card('อ่านสัญญา: '.$title, 'fa-file-text-o', $viewer.$form)
         .st_card('ไม่ยินยอม / ขอแก้ไข / ขอยกเลิกสัญญา', 'fa-commenting-o', $other).'<p><a class="btn lt" href="?p=contracts" data-full="1">กลับ</a></p>'.$js);
+}
+
+/** หน้าอ่านสัญญาและลงนามเป็นพยาน (บุคคลภายนอกที่ลงทะเบียนเป็นผู้สมัคร) */
+function cu_wsign_page(array $C, string $docId, array $doc, int $n, bool $signed): void
+{
+    $err = '';
+    $url = '?p=wsign&id='.rawurlencode($docId).'&n='.$n;
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && !$signed) {
+        if (empty($_POST['agree'])) {
+            $err = 'กรุณาอ่านสัญญาให้จบ แล้วติ๊กยืนยันก่อนลงนาม';
+        } else {
+            if (($_POST['use'] ?? '') === 'saved' && ($C['sig'] ?? '') !== '' && is_file($src = ROOT_PATH.'datas/private/csig/'.$C['sig'])) {
+                [$file, $err] = sig_write((string) file_get_contents($src), pathinfo((string) $C['sig'], PATHINFO_EXTENSION) ?: 'png', 'ctsig');
+            } else {
+                [$file, $err] = sig_store_dataurl((string) ($_POST['sig'] ?? ''), 'ctsig');
+            }
+            if ($err === '') {
+                ct_wit_put($docId, $doc, $n, $file);
+                redirect($url.'&msg=signed');
+            }
+        }
+    }
+    $title = 'สัญญา'.preg_replace('/^สัญญา/u', '', (string) ($doc['title'] ?? ''));
+    $flash = (($_GET['msg'] ?? '') === 'signed' ? '<div class="msg ok"><i class="fa fa-check-circle"></i> ลงนามเป็นพยานเรียบร้อยแล้ว ลายเซ็นของท่านแสดงในช่องพยานของสัญญา</div>' : '')
+        .($err !== '' ? '<div class="msg no">'.h($err).'</div>' : '');
+    $viewer = '<iframe id="ctv" src="?p=contract&id='.rawurlencode($docId).'&embed=1" title="'.h($title).'" style="width:100%;height:70vh;border:1px solid #ccc;border-radius:4px;background:#fff"></iframe>'
+        .'<div class="mut" id="ctvt" style="font-size:13px;margin-top:4px"><i class="fa fa-arrow-down"></i> กรุณาเลื่อนอ่านสัญญาจนจบก่อน จึงจะยืนยันและลงนามได้</div>';
+    if ($signed) {
+        cu_doc('contracts', $title, $flash.'<div class="msg ok"><b>สถานะ:</b> ท่านลงนามเป็นพยานคนที่ '.$n.' แล้ว</div>'.st_card($title, 'fa-file-text-o', $viewer.'<p style="margin-top:10px"><a class="btn info" href="?p=contract&id='.rawurlencode($docId).'" target="_blank"><i class="fa fa-print"></i> ดู / พิมพ์สัญญา</a> <a class="btn lt" href="?p=contracts" data-full="1">กลับ</a></p>')
+            .'<script>document.getElementById("ctvt").style.display="none";</script>');
+        return;
+    }
+    $saved = ($C['sig'] ?? '') !== '' ? sig_data_uri('csig', (string) $C['sig']) : '';
+    $sigBox = $saved !== ''
+        ? '<label class="sopt"><input type="radio" name="use" value="saved" checked> ลงนามด้วยลายเซ็นที่บันทึกไว้ <img src="'.h($saved).'" alt="ลายเซ็นของท่าน" class="sigprev"></label>'
+            .'<label class="sopt"><input type="radio" name="use" value="draw"> วาดลายเซ็นใหม่ (ใช้เฉพาะครั้งนี้)</label><div id="drawbox" style="display:none">'.cu_sig_pad('sig').'</div>'
+        : '<input type="hidden" name="use" value="draw"><div class="mut" style="font-size:14px;margin-bottom:6px">วาดลายเซ็นด้านล่าง หรือ <a href="?p=profile" data-full="1">เพิ่มลายเซ็นประจำตัวที่หน้าข้อมูลผู้สมัคร</a></div>'.cu_sig_pad('sig');
+    $form = '<form method="post" action="'.h($url).'" id="signf"><label class="agree"><input type="checkbox" name="agree" value="1" id="agree" disabled> ข้าพเจ้าได้อ่านสัญญานี้แล้ว และลงลายมือชื่อเป็นพยานในการทำสัญญาฉบับนี้</label>'
+        .'<div id="signarea" style="display:none;margin-top:10px">'.$sigBox.'<p style="margin-top:12px"><button class="btn ok" type="submit"><i class="fa fa-pencil"></i> ลงนามเป็นพยาน</button></p></div></form>';
+    $css = '<style>.agree{display:block;padding:10px 12px;border:1px solid #ced4da;border-radius:4px;background:#f8f9fa;font-size:15px;margin-top:12px;cursor:pointer}.agree input{width:18px;height:18px;vertical-align:-3px;margin-right:6px}'
+        .'.sigw{max-width:560px}.sigc{width:100%;height:190px;border:2px dashed #9aa5b1;border-radius:6px;background:#fff;touch-action:none;display:block}.sigbar{display:flex;justify-content:space-between;align-items:center;margin-top:4px}'
+        .'.sopt{display:block;margin:6px 0;font-size:15px;cursor:pointer}.sigprev{height:56px;vertical-align:middle;margin-left:10px;border:1px solid #ddd;border-radius:4px;background:#fff;padding:2px 6px}</style>';
+    $js = '<script>(function(){var f=document.getElementById("ctv"),ag=document.getElementById("agree"),t=document.getElementById("ctvt");function ok(){ag.disabled=false;t.innerHTML="<i class=\"fa fa-check\"></i> อ่านจนจบแล้ว";t.style.color="#1E8449";}'
+        .'f.addEventListener("load",function(){try{var w=f.contentWindow,d=w.document.documentElement;function chk(){if(w.innerHeight+w.scrollY>=d.scrollHeight-40)ok();}w.addEventListener("scroll",chk);chk();}catch(e){ok();}});'
+        .'ag.addEventListener("change",function(){document.getElementById("signarea").style.display=ag.checked?"":"none";if(ag.checked)window.dispatchEvent(new Event("resize"));});'
+        .'document.querySelectorAll("input[name=use]").forEach(function(r){r.addEventListener("change",function(){var b=document.getElementById("drawbox");if(b){b.style.display=r.value==="draw"&&r.checked?"":"none";window.dispatchEvent(new Event("resize"));}});});'
+        .'document.getElementById("signf").addEventListener("submit",function(e){var u=document.querySelector("input[name=use]:checked")||document.querySelector("input[name=use]");if(u&&u.value==="draw"){var c=document.getElementById("sigpad");if(!c||!c.exportPng()){e.preventDefault();alert("กรุณาวาดลายเซ็นก่อนกดลงนาม");}}});})();</script>';
+    cu_doc('contracts', $title, $css.$flash.'<div class="msg in"><b>ท่านได้รับเลือกเป็นพยานคนที่ '.$n.'</b> ของสัญญาฉบับนี้</div>'.st_card('อ่านสัญญา: '.$title, 'fa-file-text-o', $viewer.$form).'<p><a class="btn lt" href="?p=contracts" data-full="1">กลับ</a></p>'.$js);
 }
 
 /** สลิปล่าสุดของยอดนี้ */
@@ -242,6 +276,9 @@ function cu_portal(array $C, string $p): void
     }
     if ($p === 'contract') {
         $all = cu_contracts($cid);
+        foreach (ct_wit_docs('c:'.$cid) as $k => $x) { // เป็นพยานในสัญญานี้ อ่านได้
+            $all[(string) $k] ??= $x['doc'];
+        }
         if (!isset($all[$id])) {
             exit('ไม่พบสัญญา');
         }
@@ -263,6 +300,16 @@ function cu_portal(array $C, string $p): void
             }
         }
         sb_print_out($id, $d, '<button onclick="window.print()">🖨 พิมพ์ / บันทึกเป็น PDF</button><a href="?p=bills">กลับ</a>');
+    }
+    if ($p === 'wsign') {
+        $x = ct_wit_docs('c:'.$cid)[$id] ?? null;
+        $n = (int) ($_GET['n'] ?? 0);
+        if (!$x || !isset($x['slots'][$n])) {
+            cu_doc('contracts', 'สัญญา', '<div class="msg no">ไม่พบสัญญา หรือท่านไม่ได้เป็นพยานของสัญญานี้</div><p><a class="btn" href="?p=contracts">กลับ</a></p>');
+            return;
+        }
+        cu_wsign_page($C, $id, $x['doc'], $n, $x['slots'][$n]);
+        return;
     }
     if ($p === 'sign') {
         $all = cu_contracts($cid);
@@ -353,7 +400,18 @@ function cu_portal(array $C, string $p): void
                 $rows .= '<tr><td>สัญญา'.h(preg_replace('/^สัญญา/u', '', (string) ($d['title'] ?? ''))).'</td><td class="c">'.h((string) ($d['no'] ?? '-')).'</td><td class="c">'.(($d['date'] ?? '') !== '' ? th_date((string) $d['date'], ' ') : '-').'</td>'
                     .'<td class="r">'.($amt > 0 ? money($amt).' / '.h(CT_PLANS[$d['ct_plan'] ?? 'once'] ?? '') : '-').'</td><td class="c"><span class="st-badge" style="background:'.$col.'">'.h(CT_SIGN_STATE[$cst] ?? $cst).'</span></td><td class="c" style="white-space:nowrap">'.$act.'</td></tr>';
             }
-            cu_doc('contracts', 'สัญญา', st_card('สัญญาของฉัน', 'fa-file-text-o', $rows !== '' ? '<div class="tbw"><table class="tb st"><tr><th>สัญญา</th><th>เลขที่</th><th>วันที่</th><th>ค่าตอบแทน (บาท)</th><th>สถานะ</th><th></th></tr>'.$rows.'</table></div>' : '<div class="empty">ยังไม่มีสัญญา</div>'));
+            $wr = '';
+            foreach (ct_wit_docs('c:'.$cid) as $k => $x) {
+                foreach ($x['slots'] as $n => $signed) {
+                    $d = $x['doc'];
+                    $wr .= '<tr><td>สัญญา'.h(preg_replace('/^สัญญา/u', '', (string) ($d['title'] ?? ''))).'</td><td class="c">'.h((string) ($d['no'] ?? '-')).'</td><td class="c">พยานคนที่ '.$n.'</td>'
+                        .'<td class="c"><span class="st-badge" style="background:'.($signed ? '#1E8449' : '#C0392B').'">'.($signed ? 'ลงนามแล้ว' : 'รอลงนาม').'</span></td><td class="c" style="white-space:nowrap">'
+                        .($signed ? '<a class="btn sm info" href="?p=contract&id='.rawurlencode((string) $k).'" target="_blank"><i class="fa fa-file-text-o"></i> ดู / พิมพ์</a>'
+                            : '<a class="btn sm ok" href="?p=wsign&id='.rawurlencode((string) $k).'&n='.$n.'" data-full="1"><i class="fa fa-pencil"></i> อ่านและลงนามเป็นพยาน</a>').'</td></tr>';
+                }
+            }
+            cu_doc('contracts', 'สัญญา', ($rows !== '' || $wr === '' ? st_card('สัญญาของฉัน', 'fa-file-text-o', $rows !== '' ? '<div class="tbw"><table class="tb st"><tr><th>สัญญา</th><th>เลขที่</th><th>วันที่</th><th>ค่าตอบแทน (บาท)</th><th>สถานะ</th><th></th></tr>'.$rows.'</table></div>' : '<div class="empty">ยังไม่มีสัญญา</div>') : '')
+                .($wr !== '' ? st_card('สัญญาที่ท่านเป็นพยาน', 'fa-users', '<div class="tbw"><table class="tb st"><tr><th>สัญญา</th><th>เลขที่</th><th>ลำดับ</th><th>สถานะ</th><th></th></tr>'.$wr.'</table></div>') : ''));
             return;
         case 'receipts':
             $rows = '';
@@ -461,7 +519,8 @@ function cu_portal(array $C, string $p): void
     cu_doc('home', 'ภาพรวม', $flash.'<div class="card"><h4 class="ttl"><i class="fa fa-user"></i>สวัสดี '.h(cust_label($C)).'</h4><div class="sum3">'
         .'<div><span class="mut">ยอดค้างชำระ</span><b class="c-bad">'.money($due).'</b>บาท</div><div><span class="mut">รอตรวจสอบสลิป</span><b style="color:#1F618D">'.money($pend).'</b>บาท</div><div><span class="mut">ชำระแล้ว</span><b class="c-ok">'.money($paid).'</b>บาท</div></div>'
         .'<div class="mut" style="font-size:14px">สัญญา '.count(cu_contracts($cid)).' ฉบับ — <a href="?p=contracts">ดูสัญญา</a></div>'
-        .(($un = count(array_filter(cu_contracts($cid), fn($d, $k) => ct_sign_state((string) $k, $d)[0] !== 'signed', ARRAY_FILTER_USE_BOTH))) ? '<div class="msg wa" style="margin:10px 0 0"><i class="fa fa-pencil"></i> มีสัญญารอท่านลงนาม '.$un.' ฉบับ — <a href="?p=contracts" data-full="1"><b>อ่านและลงนาม</b></a></div>' : '').'</div>'
+        .(($un = count(array_filter(cu_contracts($cid), fn($d, $k) => ct_sign_state((string) $k, $d)[0] !== 'signed', ARRAY_FILTER_USE_BOTH))) ? '<div class="msg wa" style="margin:10px 0 0"><i class="fa fa-pencil"></i> มีสัญญารอท่านลงนาม '.$un.' ฉบับ — <a href="?p=contracts" data-full="1"><b>อ่านและลงนาม</b></a></div>' : '')
+        .(($wn = ct_wit_pending('c:'.$cid)) ? '<div class="msg wa" style="margin:10px 0 0"><i class="fa fa-users"></i> มีสัญญารอท่านลงนามเป็นพยาน '.$wn.' ฉบับ — <a href="?p=contracts" data-full="1"><b>อ่านและลงนาม</b></a></div>' : '').'</div>'
         .$noteCard.st_card('รายการที่ต้องดำเนินการ', 'fa-money', $billTable($open)));
 }
 

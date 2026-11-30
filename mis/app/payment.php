@@ -365,7 +365,7 @@ const CT_SIGN_STATE = ['none' => 'รอผู้สมัครลงนาม'
 
 function ct_hash(array $d): string
 {
-    unset($d['_id']);
+    unset($d['_id'], $d['ct_ws1'], $d['ct_ws2']); // ผู้ลงนามเป็นพยานผ่านระบบ ไม่นับเป็นเนื้อหาสัญญา (เปลี่ยนแล้วลายเซ็นคู่สัญญาไม่ต้องลงใหม่)
     ksort($d);
     return substr(hash('sha256', json_encode($d, JSON_UNESCAPED_UNICODE)), 0, 40);
 }
@@ -461,6 +461,94 @@ function ct_party_sig(string $docId, array $doc): ?array
         return null;
     }
     return ['src' => $src, 'at' => (string) ($r['at'] ?? '')];
+}
+
+/* ---------------------------------------------------------------- พยานลงนามผ่านระบบ
+ * หนังสือสัญญา: ct_ws1 / ct_ws2 = "p:<id บุคลากร>" (ลงนามในระบบสารสนเทศ) หรือ "c:<id ผู้สมัคร>" (บุคคลภายนอกที่ลงทะเบียน ลงนามในหน้าผู้สมัคร)
+ * md ct_wsig r1=เลขหนังสือ r2=ลำดับพยาน(1|2) = {who, file, at, hash, ip, ua} — ใช้ได้เมื่อพยานคนเดิมและสัญญาไม่ถูกแก้ไขหลังลงนาม */
+
+/** ชื่อพยานจากรหัส p:/c: */
+function ct_wit_name(string $who): string
+{
+    if (preg_match('/^p:(\d+)$/', $who, $m)) {
+        return (string) (personnel_options()[(int) $m[1]] ?? '');
+    }
+    if (preg_match('/^c:(.+)$/', $who, $m) && function_exists('cust_get') && ($c = cust_get($m[1]))) {
+        return (string) ($c['name'] ?? '');
+    }
+    return '';
+}
+
+/** ลายเซ็นพยานลำดับ $n ที่ใช้ได้กับสัญญาฉบับปัจจุบัน ['src','at'] หรือ null */
+function ct_wit_sig(string $docId, array $doc, int $n): ?array
+{
+    $who = (string) ($doc['ct_ws'.$n] ?? '');
+    if ($docId === '' || $who === '') {
+        return null;
+    }
+    $r = json_decode((string) md_get('ct_wsig', $docId, (string) $n), true);
+    if (!is_array($r) || ($r['who'] ?? '') !== $who || ($r['hash'] ?? '') !== ct_hash($doc) || ($src = sig_data_uri('ctsig', (string) ($r['file'] ?? ''))) === '') {
+        return null;
+    }
+    return ['src' => $src, 'at' => (string) ($r['at'] ?? '')];
+}
+
+/** บันทึกการลงนามของพยาน */
+function ct_wit_put(string $docId, array $doc, int $n, string $file): void
+{
+    md_set('ct_wsig', $docId, (string) $n, '', json_encode(['who' => (string) $doc['ct_ws'.$n], 'file' => $file, 'at' => date('Y-m-d H:i:s'), 'hash' => ct_hash($doc),
+        'ip' => (string) ($_SERVER['REMOTE_ADDR'] ?? ''), 'ua' => mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 160)], JSON_UNESCAPED_UNICODE));
+}
+
+/** สัญญาที่ $who เป็นพยาน [docId => ['doc' => สัญญา, 'slots' => [ลำดับ => ลงนามแล้ว?]]] */
+function ct_wit_docs(string $who): array
+{
+    $o = [];
+    if ($who === '') {
+        return $o;
+    }
+    foreach (md_rows('sb_doc') as $r) {
+        $d = json_decode((string) $r['value'], true) ?: [];
+        if (($d['type'] ?? '') !== 'contract') {
+            continue;
+        }
+        foreach ([1, 2] as $n) {
+            if ((string) ($d['ct_ws'.$n] ?? '') === $who) {
+                $o[(string) $r['r1']]['doc'] = $d;
+                $o[(string) $r['r1']]['slots'][$n] = ct_wit_sig((string) $r['r1'], $d, $n) !== null;
+            }
+        }
+    }
+    return $o;
+}
+
+/** จำนวนสัญญาที่ยังรอ $who ลงนามเป็นพยาน */
+function ct_wit_pending(string $who): int
+{
+    $n = 0;
+    foreach (ct_wit_docs($who) as $x) {
+        $n += in_array(false, $x['slots'], true) ? 1 : 0;
+    }
+    return $n;
+}
+
+/** แผ่นวาดลายเซ็น (เมาส์/นิ้ว/ปากกา) — ส่งเป็น PNG (ตัดขอบว่าง) ในช่อง hidden $field ตอนกดส่งฟอร์ม */
+function sig_pad(string $field, string $id = 'sigpad'): string
+{
+    return '<div class="sigw"><canvas id="'.h($id).'" class="sigc"></canvas><div class="sigbar"><span class="mut" style="font-size:13px">เซ็นชื่อในกรอบด้วยนิ้ว ปากกา หรือเมาส์</span>'
+        .'<button type="button" class="btn sm lt" data-clear="'.h($id).'"><i class="fa fa-eraser"></i> ล้าง</button></div><input type="hidden" name="'.h($field).'" data-pad="'.h($id).'"></div>'
+        .'<script>(function(){var c=document.getElementById('.json_encode($id).');if(!c||c._ok)return;c._ok=1;var x=c.getContext("2d"),dr=false,used=false,lx=0,ly=0;'
+        .'function fit(){var r=c.getBoundingClientRect(),d=window.devicePixelRatio||1,img=used?c.toDataURL():null;c.width=r.width*d;c.height=r.height*d;x.setTransform(d,0,0,d,0,0);x.lineWidth=2.4;x.lineCap="round";x.lineJoin="round";x.strokeStyle="#0B2E8A";'
+        .'if(img){var i=new Image();i.onload=function(){x.drawImage(i,0,0,r.width,r.height);};i.src=img;}}fit();window.addEventListener("resize",fit);'
+        .'function pt(e){var r=c.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}'
+        .'c.addEventListener("pointerdown",function(e){dr=true;used=true;c.setPointerCapture(e.pointerId);var p=pt(e);lx=p[0];ly=p[1];x.beginPath();x.arc(lx,ly,1.1,0,7);x.fillStyle="#0B2E8A";x.fill();e.preventDefault();});'
+        .'c.addEventListener("pointermove",function(e){if(!dr)return;var p=pt(e);x.beginPath();x.moveTo(lx,ly);x.lineTo(p[0],p[1]);x.stroke();lx=p[0];ly=p[1];e.preventDefault();});'
+        .'["pointerup","pointercancel","pointerleave"].forEach(function(t){c.addEventListener(t,function(){dr=false;});});'
+        .'document.querySelector("[data-clear=\""+c.id+"\"]").addEventListener("click",function(){x.clearRect(0,0,c.width,c.height);used=false;});'
+        .'c.exportPng=function(){if(!used)return "";var w=c.width,h=c.height,d=x.getImageData(0,0,w,h).data,a=w,b=h,e=-1,f=-1;for(var yy=0;yy<h;yy++)for(var xx=0;xx<w;xx++){if(d[(yy*w+xx)*4+3]>8){if(xx<a)a=xx;if(xx>e)e=xx;if(yy<b)b=yy;if(yy>f)f=yy;}}'
+        .'if(e<0)return "";var m=6;a=Math.max(0,a-m);b=Math.max(0,b-m);e=Math.min(w-1,e+m);f=Math.min(h-1,f+m);var o=document.createElement("canvas");o.width=e-a+1;o.height=f-b+1;o.getContext("2d").drawImage(c,a,b,o.width,o.height,0,0,o.width,o.height);'
+        .'if(o.width>1400){var s=1400/o.width,o2=document.createElement("canvas");o2.width=1400;o2.height=Math.round(o.height*s);o2.getContext("2d").drawImage(o,0,0,o2.width,o2.height);o=o2;}return o.toDataURL("image/png");};'
+        .'var fm=c.closest("form");if(fm)fm.addEventListener("submit",function(){var h=fm.querySelector("[data-pad=\""+c.id+"\"]");if(h)h.value=c.exportPng();});})();</script>';
 }
 
 /* ================================================================ อีเมล (SMTP) + ใบแจ้งหนี้อัตโนมัติ + แจ้งเตือนผู้สมัคร

@@ -82,6 +82,8 @@ const SB_FIELDS = [
     'ct_periods' => ['contract'],
     'ct_start' => ['contract'],
     'ct_w' => ['contract'],
+    'ct_ws1' => ['contract'],
+    'ct_ws2' => ['contract'],
 ];
 
 /* ================================================================ ค่าตั้ง */
@@ -436,7 +438,7 @@ function sb_form(string $id, string $type): array
         'ct_plan' => ['ค่าตอบแทน / การชำระเงิน', sel('ct_plan', CT_PLANS, $v('ct_plan') ?: 'month', 'style="width:120px"').' งวดละ '.inp('ct_amount', $v('ct_amount'), 110, 'text', 'inputmode="decimal" placeholder="0.00"').' บาท'
             .' จำนวน '.inp('ct_periods', $v('ct_periods'), 50, 'text', 'inputmode="numeric"').' งวด เริ่มชำระงวดแรก '.inp('ct_start', $v('ct_start') !== '' ? iso_to_be($v('ct_start')) : '', 110, 'text', 'placeholder="วว/ดด/ปปปป"')
             .$tip('ใส่ยอดเงินเพื่อพิมพ์ข้อสัญญาเรื่องการชำระเงินให้อัตโนมัติ และสร้างยอดชำระทุกงวดให้คู่สัญญา (ปุ่ม "สร้างยอดชำระ" ในทะเบียนหนังสือ) — เว้นว่าง = ไม่มีข้อนี้'), false],
-        'ct_w' => ['พยาน', $ta('ct_w', 40).$tip('บรรทัดละ ๑ คน (ไม่เกิน ๒ คน) เว้นว่างได้'), false],
+        'ct_w' => ['พยาน', $ta('ct_w', 40).$tip('บรรทัดละ ๑ คน (ไม่เกิน ๒ คน) เว้นว่างได้').sb_ct_wit_sel($v('ct_ws1'), $v('ct_ws2'), $id), false],
         'q_deliver' => ['กำหนดส่งมอบ', 'ภายใน '.inp('q_deliver', $v('q_deliver'), 60).' วัน นับจากวันที่ได้รับใบสั่งซื้อ/สั่งจ้าง'.$tip('เว้นว่าง = ไม่พิมพ์บรรทัดนี้'), false],
     ];
     // ลำดับช่อง (ช่องที่ไม่ใช้กับประเภทที่เลือกจะถูกซ่อน): ใบเสนอราคาเรียง ผู้เสนอ > เลขที่/วันที่ > เรียน > รายการ > หมายเหตุ > ผู้ลงนาม
@@ -510,6 +512,15 @@ function sb_save()
     $po = personnel_options();
     $d['sign_pid'] = isset($po[$sp]) && preg_replace('/\s+/u', '', (string) $po[$sp]) === preg_replace('/\s+/u', '', $d['sign_name']) ? $sp : 0;
     $d['sign_hide'] = !empty($_POST['sign_hide']) ? '1' : '';
+    // พยานลงนามผ่านระบบ: บุคลากร (p:id) หรือผู้สมัคร/บุคคลภายนอกที่ลงทะเบียน (c:id)
+    foreach (['ct_ws1', 'ct_ws2'] as $k) {
+        $w = $d[$k];
+        $ok = (preg_match('/^p:(\d+)$/', $w, $m) && isset($po[(int) $m[1]])) || (preg_match('/^c:(.+)$/', $w, $m) && function_exists('cust_get') && cust_get($m[1]));
+        $d[$k] = $type === 'contract' && $ok ? $w : '';
+    }
+    if ($d['ct_ws1'] !== '' && $d['ct_ws1'] === $d['ct_ws2']) {
+        $d['ct_ws2'] = '';
+    }
     $d['body'] = mb_substr(rtrim(str_replace("\r", '', (string) ($_POST['body'] ?? ''))), 0, 20000);
     $dt = trim((string) ($_POST['date'] ?? ''));
     $d['date'] = $dt !== '' ? be_date_to_iso($dt, '') : '';
@@ -731,6 +742,36 @@ function sb_ct_cust_sel(string $cur, string $name = 'ct_cust'): string
     return '<select name="'.h($name).'" class="general radius grayborder" style="width:420px;height:25px" onchange="var m='.h(json_encode($map ?: new stdClass(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)).'[this.value],f=this.form;if(m){'.$fill.'}">'.$opts.'</select>';
 }
 
+/** เลือกพยานที่ลงนามผ่านระบบ (บุคลากร / ผู้สมัครหรือบุคคลภายนอกที่ลงทะเบียน) + สถานะการลงนาม */
+function sb_ct_wit_sel(string $w1, string $w2, string $docId): string
+{
+    $opt = function (string $cur) {
+        $o = '<option value="">- เซ็นมือบนกระดาษ (ไม่ลงนามในระบบ) -</option><optgroup label="ครู / บุคลากร (ลงนามในระบบสารสนเทศ)">';
+        foreach (personnel_options() as $id => $n) {
+            $o .= '<option value="p:'.(int) $id.'"'.('p:'.$id === $cur ? ' selected' : '').'>'.h((string) $n).'</option>';
+        }
+        $o .= '</optgroup><optgroup label="บุคคลภายนอก (ลงทะเบียนผู้สมัคร แล้วลงนามในหน้าผู้สมัคร)">';
+        foreach (function_exists('cust_all') ? cust_all() : [] as $id => $c) {
+            $id = (string) $id;
+            if (($c['status'] ?? '') === 'active' || 'c:'.$id === $cur) {
+                $o .= '<option value="c:'.h($id).'"'.('c:'.$id === $cur ? ' selected' : '').'>'.h(cust_label($c)).'</option>';
+            }
+        }
+        return $o.'</optgroup>';
+    };
+    $doc = $docId !== '' ? sb_doc($docId) : [];
+    $st = function (int $n, string $who) use ($docId, $doc) {
+        if ($who === '' || $docId === '' || ($doc['ct_ws'.$n] ?? '') !== $who) {
+            return '';
+        }
+        return function_exists('ct_wit_sig') && ct_wit_sig($docId, $doc, $n) ? ' <span style="color:#1E8449;font-size:12px">✓ ลงนามแล้ว</span>' : ' <span style="color:#B9770E;font-size:12px">รอลงนาม</span>';
+    };
+    $sel = fn($name, $cur, $i) => '<select name="'.$name.'" class="general radius grayborder" style="width:330px;height:25px">'.$opt($cur).'</select>';
+    return '<div style="margin-top:6px;font-size:13px">ลงนามผ่านระบบ: พยานคนที่ ๑ '.$sel('ct_ws1', $w1, 0).$st(1, $w1).'</div>'
+        .'<div style="margin-top:4px;font-size:13px">ลงนามผ่านระบบ: พยานคนที่ ๒ '.$sel('ct_ws2', $w2, 1).$st(2, $w2).'</div>'
+        .'<div class="gray_12" style="font-size:11px;margin-top:2px">เลือกครู/บุคลากร = ลงนามที่ระบบสารสนเทศ (งานรับผิดชอบหลัก &gt; ลงนามพยานสัญญา) · บุคคลภายนอกให้สมัครใช้บริการที่หน้าเข้าสู่ระบบนักเรียนก่อน แล้วลงนามที่เมนู "สัญญา" ของตนเอง · พยานที่เลือกใช้ชื่อตามข้อมูลในระบบ (ไม่ต้องพิมพ์ในช่องด้านบน) ช่องด้านบนใช้สำหรับพยานที่เซ็นมือ</div>';
+}
+
 /**
  * ข้อสัญญา บรรทัดละ ๑ ข้อ — ข้อย่อย:
  *   ขึ้นต้นด้วย "-" = ข้อย่อย ๑.๑, ๑.๒ ... ของข้อก่อนหน้า, "--" = ข้อย่อยชั้นที่สาม ๑.๑.๑
@@ -843,8 +884,26 @@ function sb_contract_print(array $d): string
         $t = strtotime($ps['at']);
         $sigB = substr($sigB, 0, -6).'<br><span style="font-size:12pt;color:#555">ลงนามผ่านระบบเมื่อ '.strip_tags(sb_date(date('Y-m-d', $t))).' เวลา '.sb_t(date('H:i', $t)).' น.</span></div>';
     }
-    $sigs = $box($la, $v('sign_name'), $v('sign_pos'), $sigA).$sigB
-        .$box('พยาน', $w[0] ?? '').$box('พยาน', $w[1] ?? '');
+    // พยาน: ลงนามผ่านระบบแล้ว (ตรงกับสัญญาฉบับนี้) แสดงลายเซ็น / ชื่อจากบุคลากรหรือผู้สมัครที่เลือก
+    $wit = '';
+    $typed = $w; // ชื่อที่พิมพ์ = พยานที่เซ็นมือ ใช้กับลำดับที่ไม่ได้เลือกผู้ลงนามผ่านระบบ
+    foreach ([1, 2] as $n) {
+        if ($v('ct_ws'.$n) !== '' && function_exists('ct_wit_name')) {
+            $typed = array_values(array_filter($typed, fn($x) => preg_replace('/\s+/u', '', $x) !== preg_replace('/\s+/u', '', ct_wit_name($v('ct_ws'.$n)))));
+        }
+    }
+    foreach ([1, 2] as $n) {
+        $who = $v('ct_ws'.$n);
+        $nm = $who !== '' && function_exists('ct_wit_name') ? ct_wit_name($who) : (string) array_shift($typed);
+        $ws = $who !== '' && function_exists('ct_wit_sig') ? ct_wit_sig($v('_id'), array_diff_key($d, ['_id' => 1]), $n) : null;
+        $bx = $box('พยาน', $nm, '', $ws['src'] ?? '');
+        if ($ws) {
+            $t = strtotime($ws['at']);
+            $bx = substr($bx, 0, -6).'<br><span style="font-size:12pt;color:#555">ลงนามผ่านระบบเมื่อ '.strip_tags(sb_date(date('Y-m-d', $t))).' เวลา '.sb_t(date('H:i', $t)).' น.</span></div>';
+        }
+        $wit .= $bx;
+    }
+    $sigs = $box($la, $v('sign_name'), $v('sign_pos'), $sigA).$sigB.$wit;
     return (($d['ct_logo'] ?? '1') !== '0' ? '<div class="c"><img src="'.h(rpt_logo()).'" alt="" style="height:2.5cm;margin-bottom:6pt"/></div>' : '')
         .'<div class="c b" style="font-size:20pt">สัญญา'.sb_t($title).'</div>'
         .($v('no') !== '' ? '<div style="text-align:right;margin-top:4pt">สัญญาเลขที่ '.sb_t($v('no')).'</div>' : '')

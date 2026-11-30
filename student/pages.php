@@ -237,12 +237,30 @@ function st_n($v): string
     return $v === null ? '-' : rtrim(rtrim(number_format((float) $v, 2), '0'), '.');
 }
 
+/** ผลการเรียนรายวิชา: ภาคเรียนปัจจุบัน (ที่แอดมินปักหมุด) อยู่บนสุด เลื่อนลงดูภาคเรียนย้อนหลัง — ไม่แสดงภาคเรียนล่วงหน้า */
 function st_subject(array $S, bool $post): string
 {
-    [$y, $t] = st_ytl();
+    [$cy, $ct] = st_ytl();
+    $terms = [];
+    foreach (q('SELECT DISTINCT C.`year`, C.`term` FROM {grade} G JOIN {course} C ON C.`id`=G.`course_id` WHERE G.`student_id`=?', [(int) $S['id']]) as $r) {
+        if ([(int) $r['year'], (int) $r['term']] <= [$cy, $ct]) {
+            $terms[] = [(int) $r['year'], (int) $r['term']];
+        }
+    }
+    rsort($terms);
+    $o = '';
+    foreach ($terms as [$y, $t]) {
+        $o .= st_subject_term($S, $y, $t, [$y, $t] !== [$cy, $ct]);
+    }
+    return $o !== '' ? $o : '<div class="empty">"ระบบยังไม่มีข้อมูล กรุณาตรวจสอบข้อมูลรายวิชาที่ลงทะเบียน"</div>';
+}
+
+/** ผลการเรียน 1 ภาคเรียน ($past = ภาคเรียนที่ผ่านมา: แสดงผลการเรียนที่บันทึกไว้โดยไม่ต้องรออนุมัติ เหมือนหน้าเกรดเฉลี่ย) */
+function st_subject_term(array $S, int $y, int $t, bool $past): string
+{
     $cs = st_courses((int) $S['id'], $y, $t);
     if (!$cs) {
-        return '<div class="empty">"ระบบยังไม่มีข้อมูล กรุณาตรวจสอบข้อมูลรายวิชาที่ลงทะเบียน"</div>';
+        return '';
     }
     $rows = '';
     $mo = '';
@@ -253,7 +271,7 @@ function st_subject(array $S, bool $post): string
         $parts = st_score_parts($c);
         $full = array_sum(array_column($parts, 1));
         $got = array_filter(array_column($parts, 2), fn($v) => $v !== null);
-        $approved = md_get('approved', (int) $c['id']) !== null;
+        $approved = $past || md_get('approved', (int) $c['id']) !== null;
         $id = 'mc'.(int) $c['id'];
         $rows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($tname((string) ($c['teacher'] ?? ''))).'</td>'
             .'<td class="c">'.st_n($full ?: null).'</td><td class="c">'.($got ? st_n(array_sum($got)) : '-').'</td><td class="c"><b>'.($approved && $c['grade'] !== '' ? h($c['grade']) : '-').'</b></td>'
@@ -274,7 +292,7 @@ function st_subject(array $S, bool $post): string
             $full = (int) $c['period'];
             $need = $full ? (float) ceil($full * 0.8 * 10) / 10 : null;
             $hr = $hrs[(int) $c['gid']] ?? null;
-            $approved = md_get('approved', (int) $c['id']) !== null;
+            $approved = $past || md_get('approved', (int) $c['id']) !== null;
             $res = $approved ? (string) ($c['grade'] ?? '') : '';
             $who = (string) ($c['teacher'] ?? '') !== '' ? $tname((string) $c['teacher']) : ($adv ? implode(', ', array_map($tname, $adv)).' (ครูที่ปรึกษา)' : '-');
             $arows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($who).'</td>'
@@ -288,7 +306,7 @@ function st_subject(array $S, bool $post): string
     $act = $arows !== '' ? '<div class="tbw" style="margin-top:22px"><table class="tb st sm"><tr class="cap"><th colspan="7">กิจกรรมพัฒนาผู้เรียน ภาคเรียนที่ '.$t.' ปีการศึกษา '.$y.'</th></tr>'
         .'<tr><th>รหัส</th><th>กิจกรรม</th><th>ผู้รับผิดชอบ</th><th>เวลาที่กำหนด<br>(ชั่วโมง)</th><th>เกณฑ์ผ่าน<br>(ชั่วโมง)</th><th>เข้าร่วม<br>(ชั่วโมง)</th><th>ผลการประเมิน</th></tr>'.$arows.'</table></div>'
         .'<p class="mut" style="font-size:13px;margin:10px 0 0">กิจกรรมพัฒนาผู้เรียนไม่มีคะแนน ประเมินจากเวลาเข้าร่วม: เข้าร่วมร้อยละ 80 ของเวลาที่กำหนดขึ้นไป และผ่านการปฏิบัติกิจกรรม = <b style="color:#008800">ผ</b> (ผ่าน) ไม่ถึงเกณฑ์ = <b style="color:#CC0000">มผ</b> (ไม่ผ่าน) — ผลการประเมินแสดงเมื่อได้รับการอนุมัติแล้ว</p>' : '';
-    return $main.$act.$mo;
+    return '<section class="st-term" style="margin-bottom:34px">'.$main.$act.'</section>'.$mo;
 }
 
 function st_gpa(array $S, bool $post): string

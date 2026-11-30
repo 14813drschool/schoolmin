@@ -154,7 +154,7 @@ function st_home(array $S, bool $post): string
 /** รายวิชาที่ลงทะเบียน ภาคเรียนที่กำหนด */
 function st_courses(int $sid, int $y, int $t): array
 {
-    return q('SELECT G.`id` gid, G.`midterm`, G.`final`, G.`grade`, C.*, U.`name` teacher FROM {grade} G JOIN {course} C ON C.`id`=G.`course_id` LEFT JOIN {user} U ON U.`id`=C.`teacher_id` WHERE G.`student_id`=? AND C.`year`=? AND C.`term`=? ORDER BY C.`course_code`', [$sid, $y, $t]);
+    return q('SELECT G.`id` gid, G.`room` groom, G.`midterm`, G.`final`, G.`grade`, C.*, U.`name` teacher FROM {grade} G JOIN {course} C ON C.`id`=G.`course_id` LEFT JOIN {user} U ON U.`id`=C.`teacher_id` WHERE G.`student_id`=? AND C.`year`=? AND C.`term`=? ORDER BY C.`course_code`', [$sid, $y, $t]);
 }
 
 function st_schedule(array $S, bool $post): string
@@ -255,6 +255,46 @@ function st_subject(array $S, bool $post): string
     return $o !== '' ? $o : '<div class="empty">"ระบบยังไม่มีข้อมูล กรุณาตรวจสอบข้อมูลรายวิชาที่ลงทะเบียน"</div>';
 }
 
+/** ครูประจำวิชาตามตารางเรียนของนักเรียนในภาคเรียนนั้น [รหัสวิชา => "อ.ชื่อ"] (รวมชื่อครูที่กำหนดในหน้าจัดตาราง และตารางรายบุคคล) */
+function st_tt_teachers(int $sid, int $room, int $y, int $t): array
+{
+    if (!$room || !function_exists('tt_all')) {
+        return [];
+    }
+    $yt = $y.'/'.$t;
+    $slots = tt_all($yt)[$room] ?? [];
+    $own = function_exists('tt_stu_get') ? tt_stu_get($sid, $yt) : [];
+    $ids = array_filter(array_map(fn($e) => (int) ($e['c'] ?? 0), $slots));
+    $cs = tt_courses() + courses_by_id(array_diff($ids, array_keys(tt_courses())));
+    $names = tt_tnames();
+    $o = [];
+    foreach (array_unique(array_merge(array_keys($slots), array_keys($own))) as $k) {
+        $e = $slots[$k] ?? null;
+        $c = null;
+        if ($e && !empty($e['x'])) {
+            $c = tt_course_of($e, $room);
+        } elseif ($e && (int) $e['c'] > 0 && isset($cs[(int) $e['c']])) {
+            $c = $cs[(int) $e['c']];
+            if ((string) ($names[(int) $e['c']]['n'] ?? '') !== '') {
+                $c['teacher'] = (string) $names[(int) $e['c']]['n'];
+            }
+        }
+        $code = (string) ($c['course_code'] ?? '');
+        $tl = $c ? tt_tlabel($c, 'อ.') : '';
+        $ov = $own[$k] ?? [];
+        if ((string) ($ov['k'] ?? '') !== '') {
+            $code = (string) $ov['k'];
+        }
+        if ((string) ($ov['t'] ?? '') !== '') {
+            $tl = (string) $ov['t'];
+        }
+        if ($code !== '' && trim($tl) !== '' && !isset($o[$code])) {
+            $o[$code] = $tl;
+        }
+    }
+    return $o;
+}
+
 /** ผลการเรียน 1 ภาคเรียน ($past = ภาคเรียนที่ผ่านมา: แสดงผลการเรียนที่บันทึกไว้โดยไม่ต้องรออนุมัติ เหมือนหน้าเกรดเฉลี่ย) */
 function st_subject_term(array $S, int $y, int $t, bool $past): string
 {
@@ -267,13 +307,15 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
     $acts = array_values(array_filter($cs, fn($c) => (int) $c['type'] === 9));   // กิจกรรมพัฒนาผู้เรียน: แยกตารางด้านล่าง
     $cs = array_values(array_filter($cs, fn($c) => (int) $c['type'] !== 9));
     $tname = fn($n) => $n !== '' ? 'อ.'.preg_replace('/^(นาย|นางสาว|นาง|ว่าที่ร้อยตรี|ดร\.)\s*/u', '', $n) : '-';
+    // ครูประจำวิชาอิงตามตารางเรียน (ไม่มีในตาราง = ครูผู้รับผิดชอบรายวิชาในระบบ)
+    $ttT = st_tt_teachers((int) $S['id'], (int) ($past ? ($cs[0]['groom'] ?? 0) : ($S['room'] ?? 0)) ?: (int) ($cs[0]['groom'] ?? 0), $y, $t);
     foreach ($cs as $c) {
         $parts = st_score_parts($c);
         $full = array_sum(array_column($parts, 1));
         $got = array_filter(array_column($parts, 2), fn($v) => $v !== null);
         $approved = $past || md_get('approved', (int) $c['id']) !== null;
         $id = 'mc'.(int) $c['id'];
-        $rows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($tname((string) ($c['teacher'] ?? ''))).'</td>'
+        $rows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($ttT[(string) $c['course_code']] ?? $tname((string) ($c['teacher'] ?? ''))).'</td>'
             .'<td class="c">'.st_n($full ?: null).'</td><td class="c">'.($got ? st_n(array_sum($got)) : '-').'</td><td class="c"><b>'.($approved && $c['grade'] !== '' ? h($c['grade']) : '-').'</b></td>'
             .'<td class="c"><button type="button" class="btn ok sm" data-mo="'.$id.'" title="รายละเอียดคะแนน"><i class="fa fa-file-text"></i></button></td></tr>';
         $pr = '';

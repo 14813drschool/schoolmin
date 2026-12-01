@@ -8,10 +8,17 @@ require dirname(__DIR__).'/mis/app/boot.php';
 
 const PAY_HOME = '/mis/edumain/index.php?module=admin&home=finance';
 
+/** เข้าโหมดระบบรับชำระเงิน (หน้า MIS แสดงเฉพาะงานการเงิน) แล้วไปหน้าหลักการเงิน */
+function pay_enter(): void
+{
+    setcookie('mis_pay', '1', ['path' => '/mis/', 'httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS']) || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https']);
+    redirect(PAY_HOME);
+}
+
 $error = '';
 $u = me();
 if ($u && in_array('finance', user_modules(), true)) {
-    redirect(PAY_HOME);
+    pay_enter();
 }
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $user = trim((string) ($_POST['username'] ?? ''));
@@ -32,7 +39,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (!empty($result['refresh_token'])) {
             mis_auth_cookie('refresh_token', $result['refresh_token'], \Index\Auth\Model::REFRESH_TOKEN_EXPIRY);
         }
-        redirect(PAY_HOME);
+        pay_enter();
     }
 } elseif ($u) {
     $error = 'ไม่มีสิทธิ์เข้าใช้งานระบบ';

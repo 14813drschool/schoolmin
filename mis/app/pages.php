@@ -48,6 +48,10 @@ function run_page(): void
     $module = preg_replace('/[^A-Za-z_]/', '', (string) ($_GET['module'] ?? ''));
     $option = preg_replace('/[^A-Za-z0-9_]/', '', (string) ($_GET['option'] ?? ''));
     $func = preg_replace('/[^A-Za-z0-9_]/', '', (string) ($_GET['func'] ?? ''));
+    // โหมดระบบรับชำระเงิน (เข้าทาง /schoolpayment): ใช้ได้เฉพาะหน้าการเงิน
+    if (pay_mode() && $module !== 'admin') {
+        redirect('index.php?module=admin&home=finance');
+    }
     // หน้าผู้ดูแลระบบ
     if ($module === 'admin' || ($module === '' && is_admin() && empty($_COOKIE['mis_teacher_view']))) {
         run_admin($option, $func);

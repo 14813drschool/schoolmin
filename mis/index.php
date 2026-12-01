@@ -4,6 +4,10 @@
  * หน้าเข้าสู่ระบบ (หน้าตาแบบระบบเดิม) เข้าสู่ระบบแล้วไปหน้าแผงเมนูหลัก
  */
 require __DIR__.'/app/boot.php';
+// เข้าทาง /mis/ = ระบบสารสนเทศเต็ม (ออกจากโหมดระบบรับชำระเงิน /schoolpayment)
+if (($_COOKIE['mis_pay'] ?? '') !== '') {
+    setcookie('mis_pay', '', ['expires' => time() - 3600, 'path' => '/mis/']);
+}
 if (me()) {
     redirect(is_student() ? '/student/' : 'edumain/index.php');
 }

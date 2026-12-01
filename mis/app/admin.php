@@ -24,15 +24,16 @@ function user_modules(?array $u = null): array
     if ((int) $u['status'] === 1) {
         return $cache[$id] = MODULE_KEYS;
     }
+    $byPos = pos_modules($id);   // สิทธิ์ที่ได้จากตำแหน่ง (เช่น เจ้าหน้าที่การเงิน = รับชำระเงิน)
     $v = md_get('mod_perm', $id);
     if ($v !== null) {
-        return $cache[$id] = array_values(array_intersect(MODULE_KEYS, json_decode($v, true) ?: []));
+        return $cache[$id] = array_values(array_intersect(MODULE_KEYS, array_merge(json_decode($v, true) ?: [], $byPos)));
     }
     $p = is_array($u['permission'] ?? null) ? $u['permission'] : array_filter(explode(',', trim((string) ($u['permission'] ?? ''), ',')));
     if (in_array('can_config', $p, true)) {
         return $cache[$id] = MODULE_KEYS;
     }
-    $m = [];
+    $m = $byPos;
     if (in_array('can_manage_student', $p, true)) {
         array_push($m, 'main', 'affairs');
     }
@@ -50,10 +51,65 @@ function is_admin(): bool
     return (bool) user_modules();
 }
 
+/* ---------------------------------------------------------------- ตำแหน่งที่ผูกสิทธิ์โมดูล (md pos_mod r1=รหัสตำแหน่ง = ["finance"]) */
+
+/** ตำแหน่งเพิ่มเติม (เพิ่มครั้งเดียว แอดมินแก้ไข/ลบได้ที่เมนู "ตำแหน่ง") [ชื่อ, เข้าระบบรับชำระเงินได้] */
+const POS_SEED = [['ผู้รับใบอนุญาต', false], ['ผู้จัดการ', false], ['หัวหน้าฝ่ายการเงิน', true], ['เจ้าหน้าที่การเงิน', true], ['เจ้าหน้าที่ธุรการ', false]];
+
+function pos_seed(): void
+{
+    if (md_get('cfg', 'pos_seed') === '1') {
+        return;
+    }
+    $have = array_map(fn($n) => trim((string) $n), cats('position'));
+    foreach (POS_SEED as [$name, $fin]) {
+        $id = array_search($name, $have, true);
+        if ($id === false) {
+            cat_save('position', null, $name);
+            $id = q1('SELECT `category_id` FROM {category} WHERE `type`=? AND `topic`=? ORDER BY CAST(`category_id` AS UNSIGNED) DESC LIMIT 1', ['position', $name])['category_id'] ?? null;
+        }
+        if ($fin && $id !== null && md_get('pos_mod', (string) $id) === null) {
+            md_set('pos_mod', (string) $id, '', '', json_encode(['finance']));
+        }
+    }
+    md_set('cfg', 'pos_seed', '', '', '1');
+}
+
+/** โมดูลที่ได้จากตำแหน่งของบุคลากร */
+function pos_modules(int $uid): array
+{
+    static $map = null;
+    if ($map === null) {
+        $map = [];
+        foreach (md_rows('pos_mod') as $r) {
+            $map[(string) $r['r1']] = json_decode((string) $r['value'], true) ?: [];
+        }
+    }
+    if (!$map || $uid <= 0) {
+        return [];
+    }
+    $pos = (string) (q1('SELECT `position` FROM {personnel} WHERE `id`=?', [$uid])['position'] ?? '');
+    return array_values(array_intersect(MODULE_KEYS, $map[$pos] ?? []));
+}
+
+/* ---------------------------------------------------------------- โหมดระบบรับชำระเงิน (เข้าทาง /schoolpayment): แสดงเฉพาะงานการเงิน
+ * คุกกี้ mis_pay=1 ตั้งที่ /schoolpayment ล้างเมื่อเข้า /mis/ หรือออกจากระบบ — แอดมินเข้า /mis/ ตามปกติยังทำงานการเงินได้เหมือนเดิม */
+
+function pay_mode(): bool
+{
+    return ($_COOKIE['mis_pay'] ?? '') === '1' && me() && in_array('finance', user_modules(), true);
+}
+
+/** เมนูอื่นที่เปิดได้ในโหมดการเงิน (นอกเมนูรับชำระเงิน) [option => func ที่อนุญาต] */
+const PAY_MODE_EXTRA = ['sb_letter' => ['Print'], 'password' => ['']];
+
 /** เมนูของแต่ละโมดูล: [ชื่อ, ไอคอน, [หัวข้อ => [option => ชื่อเมนู]], ชื่อบนแถบเมนู] */
 function admin_modules(): array
 {
     static $m = null;
+    if ($m === null && pay_mode()) {
+        return $m = ['finance' => ['รับชำระเงินค่าบำรุงการศึกษา', 'finance', finance_menu(), 'รับชำระเงิน']];
+    }
     return $m ??= [
         'main' => ['ทะเบียนและข้อมูลหลัก', 'main', main_menu()],
         'academic' => ['บริหารงานวิชาการ', 'academic', academic_menu()],
@@ -115,8 +171,8 @@ function admin_top(): string
     $nav = '';
     $panels = '';
     $i = 0;
-    $n = count($mods) - 1;
-    $w = (int) floor((983 - 5 * ($n - 1)) / $n);
+    $n = max(1, count(array_diff(array_keys($mods), ['settings'])));
+    $w = min(320, (int) floor((983 - 5 * ($n - 1)) / $n));
     foreach ($mods as $mk => $m) {
         [$name, $icon, $sections] = $m;
         if ($mk === 'settings') {
@@ -275,6 +331,11 @@ function run_admin(string $option, string $func): void
         render_page('ไม่มีสิทธิ์เข้าใช้งานระบบ', denied_box(), '');
         return;
     }
+    pos_seed();
+    // โหมดระบบรับชำระเงิน: เปิดได้เฉพาะเมนูการเงิน (เมนูอื่นกลับหน้าหลักการเงิน)
+    if (pay_mode() && $option !== '' && !option_modules($option) && !in_array($func, PAY_MODE_EXTRA[$option] ?? [null], true)) {
+        redirect('index.php?module=admin&home=finance');
+    }
     if ($option === 'teacher_view') {
         setcookie('mis_teacher_view', '1', ['path' => '/mis/', 'samesite' => 'Lax']);
         redirect('index.php');
@@ -330,7 +391,7 @@ function render_admin(string $title, string $content, string $module): void
     [$nav, $panels] = explode('|', admin_top(), 2);
     $mods = array_keys(admin_modules());
     $idx = array_search($module, $mods, true);
-    $nmod = count($mods) - 1;
+    $nmod = max(1, count(array_diff($mods, ['settings'])));
     if ($idx !== false && $idx < $nmod) {
         $nav = str_replace('<li id="am'.$idx.'"', '<li class="selected" id="am'.$idx.'"', $nav);
     }
@@ -378,10 +439,14 @@ function admin_home(): string
             .'<a class="x" href="javascript:void(0)" onclick="homeBox(\'\')" title="ปิด">&times;</a></div><div class="bd">'.$cols.'<div style="clear:both"></div></div></div>';
         $tiles .= '<div class="adm-tile'.(in_array($mk, $mine, true) ? '' : ' off').'" id="ht_'.$mk.'"><h2>'.h($name).'</h2><a onclick="homeBox(\''.$mk.'\')"><img src="../images/admin/'.$icon.'.svg" alt=""/></a></div>';
     }
+    if (pay_mode() && array_diff($mine, ['finance'])) {
+        // ผู้ที่มีสิทธิ์โมดูลอื่นด้วย (เช่น แอดมิน): กลับไปหน้าระบบสารสนเทศเต็ม
+        $tiles .= '<div class="adm-tile"><h2>ไประบบสารสนเทศ (MIS)</h2><a href="../"><img src="../images/admin/main.svg" alt=""/></a></div>';
+    }
     $tiles .= '<div class="adm-tile"><h2>ออกจากระบบ</h2><a href="../logout.php"><img src="../images/admin/logout.svg" alt=""/></a></div>';
     $js = '<script>function homeBox(m){var b=document.querySelectorAll(".adm-box"),t=document.querySelectorAll(".adm-tile");for(var i=0;i<b.length;i++){b[i].style.display=b[i].id==="hb_"+m?"block":"none";}'
         .'for(var j=0;j<t.length;j++){t[j].classList.toggle("on",t[j].id==="ht_"+m);}try{sessionStorage.setItem("misHome",m);}catch(e){}if(m){window.scrollTo(0,0);}}'
-        .'(function(){var m="'.preg_replace('/[^a-z]/', '', (string) ($_GET['home'] ?? '')).'";if(!m){try{m=sessionStorage.getItem("misHome")||"";}catch(e){}}if(m&&document.getElementById("hb_"+m)){homeBox(m);}})();</script>';
+        .'(function(){var m="'.preg_replace('/[^a-z]/', '', (string) ($_GET['home'] ?? (pay_mode() ? 'finance' : ''))).'";if(!m){try{m=sessionStorage.getItem("misHome")||"";}catch(e){}}if(m&&document.getElementById("hb_"+m)){homeBox(m);}})();</script>';
     // เตือนยอดรอชำระของผู้สมัครที่ยังไม่ได้สร้างเอกสาร / ยังไม่ได้ส่งอีเมล (ผู้มีสิทธิ์โมดูลรับชำระเงิน)
     $warn = '';
     if (in_array('finance', $mine, true) && function_exists('bill_needs')) {
@@ -470,7 +535,21 @@ function cat_page(string $type, string $option, string $label, bool $post, calla
 }
 
 function adm_room(bool $post) { return cat_page('room', 'room', 'ห้องเรียน', $post, fn($id) => ['รหัส '.h($id)], ['รหัสห้อง']) . '<p style="width:983px;margin:0 auto;text-align:left" class="gray_12">ตั้งชื่อห้องเป็น "เลขชั้น/เลขห้อง" เช่น 1/1, 1/2 ระบบจะจัดห้องเข้าระดับชั้นลำดับที่ 1 ให้อัตโนมัติ</p>'; }
-function adm_position(bool $post) { return cat_page('position', 'position', 'ตำแหน่ง', $post); }
+function adm_position(bool $post)
+{
+    pos_seed();
+    // ผูกสิทธิ์ระบบรับชำระเงินกับตำแหน่ง (ติ๊กแล้วบุคลากรตำแหน่งนี้เข้า /schoolpayment ได้)
+    if ($post && isset($_POST['pos_fin'])) {
+        $pid = (string) (int) $_POST['pos_fin'];
+        md_set('pos_mod', $pid, '', '', !empty($_POST['on']) ? json_encode(['finance']) : null);
+        admin_done('position');
+    }
+    $fin = fn($id) => [[(in_array('finance', json_decode((string) md_get('pos_mod', (string) $id), true) ?: [], true)
+        ? '<form method="post" action="'.h(a_url('position')).'" style="margin:0"><input type="hidden" name="pos_fin" value="'.(int) $id.'"/><button type="submit" class="general radius" style="height:24px;color:#1E8449" title="กดเพื่อยกเลิกสิทธิ์">✓ เข้าระบบการเงินได้</button></form>'
+        : '<form method="post" action="'.h(a_url('position')).'" style="margin:0"><input type="hidden" name="pos_fin" value="'.(int) $id.'"/><input type="hidden" name="on" value="1"/><button type="submit" class="general radius" style="height:24px;color:#777" title="กดเพื่อให้สิทธิ์">— ไม่มีสิทธิ์</button></form>'), ' align="center" width="190"']];
+    return cat_page('position', 'position', 'ตำแหน่ง', $post && !isset($_POST['pos_fin']), $fin, [['ระบบรับชำระเงิน (/schoolpayment)', ' style="text-align:center"']])
+        .'<p style="width:983px;margin:6px auto 0;text-align:left" class="gray_12">ตำแหน่งที่ "เข้าระบบการเงินได้" บุคลากรตำแหน่งนั้นจะเข้าระบบรับชำระเงิน (/schoolpayment) ได้ทันทีโดยไม่ต้องติ๊กสิทธิ์รายคน — กำหนดตำแหน่งของบุคลากรที่เมนู "บุคลากร"</p>';
+}
 function adm_department(bool $post) { return cat_page('department', 'department', 'กลุ่มงาน/กลุ่มสาระ', $post); }
 function adm_sara(bool $post) { return cat_page('department', 'sara', 'กลุ่มสาระการเรียนรู้', $post); }
 

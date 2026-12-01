@@ -200,10 +200,12 @@ function adm_admins(bool $post)
     $rows = '';
     foreach ($people as $i => $p) {
         $mine = user_modules(['id' => $p['id'], 'status' => $p['status'], 'permission' => $p['permission']]);
+        $byPos = pos_modules((int) $p['id']);
         $cells = [$i + 1, name_nbsp($p['name']).((int) $p['status'] === 1 ? ' <span style="color:#E74C3C">(ผู้ดูแลระบบสูงสุด)</span>' : '')];
         foreach (array_keys($names) as $mk) {
             $cells[] = [(int) $p['status'] === 1 ? '<img src="../images/1347351892_yes.png" height="14"/>'
-                : '<input type="checkbox" name="m['.(int) $p['id'].']['.$mk.']" value="1"'.(in_array($mk, $mine, true) ? ' checked' : '').'/>', ' align="center"'];
+                : (in_array($mk, $byPos, true) ? '<img src="../images/1347351892_yes.png" height="14" title="ได้สิทธิ์จากตำแหน่ง '.h(cat('position', $p['position'], '')).'"/><br><span class="gray_12" style="font-size:10px">ตามตำแหน่ง</span>'
+                : '<input type="checkbox" name="m['.(int) $p['id'].']['.$mk.']" value="1"'.(in_array($mk, $mine, true) ? ' checked' : '').'/>'), ' align="center"'];
         }
         $rows .= zrow($cells, $i);
     }

@@ -1024,6 +1024,11 @@ function adm_slip_View(bool $post)
     $err = '';
     if ($post) {
         $act = (string) ($_POST['act'] ?? '');
+        if ($act === 'mail' && ($s['status'] ?? '') === 'approved') {
+            // ส่งอีเมลแจ้งใบเสร็จ (ซ้ำ/ย้อนหลัง สำหรับใบเสร็จที่ออกก่อนมีระบบส่งอีเมล หรือส่งไม่สำเร็จ)
+            slip_receipt_mail($id);
+            redirect(a_url('slip', '&func=View&id='.rawurlencode($id)));
+        }
         $err = $act === 'approve' ? slip_approve($id) : ($act === 'reject' ? slip_reject($id, (string) ($_POST['reason'] ?? '')) : 'คำสั่งไม่ถูกต้อง');
         if ($err === '') {
             redirect(a_url('slip', '&func=View&id='.rawurlencode($id).'&msg=saved'));
@@ -1039,7 +1044,8 @@ function adm_slip_View(bool $post)
         .$kv('ชื่อผู้รับเงินที่ต้องตรงกับสลิป', '<b style="color:#C00">'.h(pay_payee()).'</b>')
         .$kv('สถานะ', pay_badge((string) $s['status'], SLIP_STATUS).(($s['reason'] ?? '') !== '' ? ' <span style="color:#C0392B">เหตุผล: '.h($s['reason']).'</span>' : '')
             .(($s['status'] ?? '') === 'approved' ? ' ใบเสร็จเลขที่ <b>'.h($s['rc_no']).'</b> <a href="'.h(a_url('slip', '&func=Receipt&id='.rawurlencode($id))).'" target="_blank">พิมพ์ใบเสร็จ</a>' : ''))
-        .(is_array($s['mailed'] ?? null) ? $kv('อีเมลแจ้งใบเสร็จ', ($s['mailed'][2] === 'ok' ? '<span style="color:#1E8449">ส่งไปที่ '.h((string) $s['mailed'][1]).' แล้ว</span>' : '<span style="color:#C0392B">ไม่ได้ส่ง: '.h((string) $s['mailed'][2]).'</span>').' <span class="gray_12">'.h((string) $s['mailed'][0]).'</span>') : '').'</table>';
+        .(($s['status'] ?? '') === 'approved' ? $kv('อีเมลแจ้งใบเสร็จ', (is_array($s['mailed'] ?? null) ? ($s['mailed'][2] === 'ok' ? '<span style="color:#1E8449">ส่งไปที่ '.h((string) $s['mailed'][1]).' แล้ว</span>' : '<span style="color:#C0392B">ไม่ได้ส่ง: '.h((string) $s['mailed'][2]).'</span>').' <span class="gray_12">'.h((string) $s['mailed'][0]).'</span>' : '<span class="gray_12">ยังไม่เคยส่ง</span>')
+            .'<form method="post" action="'.h(a_url('slip', '&func=View&id='.rawurlencode($id))).'" style="display:inline;margin-left:8px"><button type="submit" name="act" value="mail" class="general radius" style="height:24px" onclick="return confirm(\'ส่งอีเมลแจ้งใบเสร็จให้ผู้ชำระ?\')">'.(is_array($s['mailed'] ?? null) ? 'ส่งอีเมลอีกครั้ง' : 'ส่งอีเมลใบเสร็จ').'</button></form>') : '').'</table>';
     $act = ($s['status'] ?? '') === 'pending' ? '<form method="post" action="'.h(a_url('slip', '&func=View&id='.rawurlencode($id))).'" style="margin-top:14px;padding:12px;border:1px dashed #33cc99;border-radius:4px;background:#FCFCFC">'
         .'<div style="margin-bottom:8px;font-size:13px">ตรวจสอบให้ตรงกัน: ยอดเงิน, ชื่อผู้รับเงินปลายทาง, วันเวลาโอน และเลขอ้างอิงในแอปธนาคารของโรงเรียน ก่อนอนุมัติ</div>'
         .'<button type="submit" name="act" value="approve" style="padding:6px 18px;background:#1E8449;color:#fff;border:0;border-radius:4px;font-size:14px;cursor:pointer" onclick="return confirm(\'ยืนยันอนุมัติสลิปนี้และออกใบเสร็จ?\')">✓ อนุมัติ และออกใบเสร็จ</button>'

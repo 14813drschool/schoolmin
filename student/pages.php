@@ -281,29 +281,56 @@ function st_tt_teachers(int $sid, int $room, int $y, int $t): array
     $o = [];
     foreach (array_unique(array_merge(array_keys($slots), array_keys($own))) as $k) {
         $e = $slots[$k] ?? null;
-        $c = null;
+        $code = '';
+        $tl = '';
         if ($e && !empty($e['x'])) {
-            $c = tt_course_of($e, $room);
+            $code = (string) ($e['x']['k'] ?? '');
+            $tl = (int) ($e['x']['ti'] ?? 0) > 0 ? st_full_teacher('', (int) $e['x']['ti']) : st_full_teacher((string) ($e['x']['t'] ?? ''));
         } elseif ($e && (int) $e['c'] > 0 && isset($cs[(int) $e['c']])) {
             $c = $cs[(int) $e['c']];
-            if ((string) ($names[(int) $e['c']]['n'] ?? '') !== '') {
-                $c['teacher'] = (string) $names[(int) $e['c']]['n'];
-            }
+            $code = (string) ($c['course_code'] ?? '');
+            $n = (string) ($names[(int) $e['c']]['n'] ?? '');
+            $tl = $n !== '' ? st_full_teacher($n) : st_full_teacher('', (int) ($c['teacher_id'] ?? 0));
         }
-        $code = (string) ($c['course_code'] ?? '');
-        $tl = $c ? tt_tlabel($c, 'อ.') : '';
         $ov = $own[$k] ?? [];
         if ((string) ($ov['k'] ?? '') !== '') {
             $code = (string) $ov['k'];
         }
         if ((string) ($ov['t'] ?? '') !== '') {
-            $tl = (string) $ov['t'];
+            $tl = st_full_teacher((string) $ov['t']);
         }
         if ($code !== '' && trim($tl) !== '' && !isset($o[$code])) {
             $o[$code] = $tl;
         }
     }
     return $o;
+}
+
+/** ชื่อเต็ม "อ.ชื่อ นามสกุล" จากรหัสบุคลากร หรือชื่อที่พิมพ์ในตาราง (เทียบกับรายชื่อบุคลากร ไม่พบ = ใช้ตามที่พิมพ์) — หลายคนคั่นด้วย + หรือ , */
+function st_full_teacher(string $typed, int $pid = 0): string
+{
+    $po = personnel_options();
+    $strip = fn($x) => trim(preg_replace('/^(ครู|อาจารย์|อ\.|นางสาว|นาง|นาย|ว่าที่ร้อยตรี|ว่าที่ ร\.ต\.|ดร\.)\s*/u', '', trim($x)));
+    if ($pid > 0 && isset($po[$pid])) {
+        return 'อ.'.$strip((string) $po[$pid]);
+    }
+    $out = [];
+    foreach (preg_split('/\s*[+,]\s*/u', trim($typed)) as $one) {
+        $b = $strip($strip($one));
+        if ($b === '') {
+            continue;
+        }
+        $hit = '';
+        foreach ($po as $n) {
+            $full = $strip((string) $n);
+            if ($full === $b || preg_split('/\s+/u', $full)[0] === $b) {
+                $hit = $full;
+                break;
+            }
+        }
+        $out[] = 'อ.'.($hit !== '' ? $hit : $b);
+    }
+    return implode(', ', array_unique($out));
 }
 
 /** ผลการเรียน 1 ภาคเรียน ($past = ภาคเรียนที่ผ่านมา: แสดงผลการเรียนที่บันทึกไว้โดยไม่ต้องรออนุมัติ เหมือนหน้าเกรดเฉลี่ย) */
@@ -331,7 +358,7 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
             $parts = array_map(fn($x) => [$x[0], $x[1], null], $parts);
         }
         $id = 'mc'.(int) $c['id'];
-        $rows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($ttT[(string) $c['course_code']] ?? $tname((string) ($c['teacher'] ?? ''))).'</td>'
+        $rows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($ttT[(string) $c['course_code']] ?? (st_full_teacher('', (int) ($c['teacher_id'] ?? 0)) ?: $tname((string) ($c['teacher'] ?? '')))).'</td>'
             .'<td class="c">'.st_n($full ?: null).'</td><td class="c">'.($got ? st_n(array_sum($got)) : '-').'</td><td class="c"><b>'.($approved && $c['grade'] !== '' ? h($c['grade']) : '-').'</b></td>'
             .'<td class="c"><button type="button" class="btn ok sm" data-mo="'.$id.'" title="รายละเอียดคะแนน"><i class="fa fa-file-text"></i></button></td></tr>';
         $pr = '';
@@ -352,10 +379,13 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
             $hr = $hrs[(int) $c['gid']] ?? null;
             $approved = $past || md_get('approved', (int) $c['id']) !== null;
             $res = $approved ? (string) ($c['grade'] ?? '') : '';
-            if (!$approved && !st_confirmed($c)) {
-                $hr = null; // ยังไม่ยืนยัน: ไม่แสดงชั่วโมงที่เข้าร่วม
+            // แสดงชั่วโมง/ผลเมื่อครูกดส่ง (ยืนยัน) แล้ว หรืออนุมัติพร้อมผลการประเมินแล้ว
+            $sent = md_get('ask', (int) $c['id']) !== null || md_get('ask', (int) $c['id'], (int) ($c['groom'] ?? 0)) !== null;
+            if (!$past && !$sent && $res === '') {
+                $hr = null;
             }
-            $who = (string) ($c['teacher'] ?? '') !== '' ? $tname((string) $c['teacher']) : ($adv ? implode(', ', array_map($tname, $adv)).' (ครูที่ปรึกษา)' : '-');
+            $who = $ttT[(string) $c['course_code']]
+                ?? ((string) ($c['teacher'] ?? '') !== '' ? st_full_teacher('', (int) ($c['teacher_id'] ?? 0)) ?: $tname((string) $c['teacher']) : ($adv ? implode(', ', array_map($tname, $adv)).' (ครูที่ปรึกษา)' : '-'));
             $arows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($who).'</td>'
                 .'<td class="c">'.($full ?: '-').'</td><td class="c">'.($need !== null ? st_n($need) : '-').'</td><td class="c">'.($hr !== null && $hr !== '' ? st_n((float) $hr) : '-').'</td>'
                 .'<td class="c"><b style="color:'.($res === 'มผ' ? '#CC0000' : '#008800').'">'.($res !== '' ? h($res) : '-').'</b></td></tr>';

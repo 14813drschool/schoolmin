@@ -1223,7 +1223,8 @@ function adm_sb_letter_Print(bool $post)
 }
 
 /** พิมพ์หนังสือ A4 — $bar = แถบปุ่มด้านบน (null = ปุ่มของผู้ดูแล: พิมพ์ / แก้ไข / กลับ) */
-function sb_print_out(string $id, array $d, ?string $bar): void
+/** เนื้อหาหนังสือ (ใช้ทั้งหน้าพิมพ์ และไฟล์ PDF แนบอีเมล) */
+function sb_doc_body(string $id, array $d): string
 {
     $type = (string) ($d['type'] ?? 'ext');
     $v = fn($k) => (string) ($d[$k] ?? '');
@@ -1313,6 +1314,14 @@ function sb_print_out(string $id, array $d, ?string $bar): void
                 .sb_sign($v('closing'), $v('sign_name'), $v('sign_pos'), '', sb_sign_url($d))
                 .sb_contact($d);
     }
+    return $body;
+}
+
+function sb_print_out(string $id, array $d, ?string $bar): void
+{
+    $type = (string) ($d['type'] ?? 'ext');
+    $v = fn($k) => (string) ($d[$k] ?? '');
+    $body = sb_doc_body($id, $d);
     $thai = (sb_cfg()['thai_digits'] ?? '1') === '1';
     $back = !empty($_GET['back']) ? '<button onclick="location.href=\''.h(a_url('sb_letter')).'\'">กลับทะเบียนหนังสือ</button>' : '<button onclick="history.length>1?history.back():window.close()">กลับ</button>';
     mis_headers();

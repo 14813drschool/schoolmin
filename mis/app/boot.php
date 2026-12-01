@@ -31,6 +31,7 @@ require MIS_APP.'educal.php';
 require MIS_APP.'attend.php';
 require MIS_APP.'saraban.php';
 require MIS_APP.'payment.php';
+require MIS_APP.'pdfdoc.php';
 require MIS_APP.'timetable.php';
 require MIS_APP.'pages.php';
 

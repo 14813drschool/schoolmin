@@ -563,8 +563,8 @@ function mail_cfg(): array
     return (json_decode((string) md_get('cfg', 'mail_smtp'), true) ?: []) + ['host' => '', 'port' => '587', 'secure' => 'tls', 'user' => '', 'pass' => '', 'from' => '', 'from_name' => (string) cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา')];
 }
 
-/** ส่งอีเมล HTML คืน '' = สำเร็จ หรือข้อความผิดพลาด */
-function mail_send(string $to, string $subject, string $html): string
+/** ส่งอีเมล HTML คืน '' = สำเร็จ หรือข้อความผิดพลาด — $files = [[ชื่อไฟล์, เนื้อไฟล์ PDF], ...] แนบไปด้วย */
+function mail_send(string $to, string $subject, string $html, array $files = []): string
 {
     $c = mail_cfg();
     if ($c['host'] === '' || $c['from'] === '') {
@@ -593,6 +593,11 @@ function mail_send(string $to, string $subject, string $html): string
         $m->Subject = $subject;
         $m->Body = $html;
         $m->AltBody = trim(html_entity_decode(strip_tags(preg_replace('#<(br|/p|/tr|/div|/h\d)[^>]*>#i', "\n", $html)), ENT_QUOTES, 'UTF-8'));
+        foreach ($files as [$fname, $bytes]) {
+            if ((string) $bytes !== '') {
+                $m->addStringAttachment((string) $bytes, (string) $fname, 'base64', 'application/pdf');
+            }
+        }
         $m->send();
         return '';
     } catch (\Throwable $e) {
@@ -718,7 +723,21 @@ function bill_notify(string $billId): array
         .'<p style="font-size:13px;color:#555">เข้าสู่ระบบด้วยอีเมลหรือเบอร์โทรที่ใช้สมัคร: '.h($url).'</p>'
         .'<p style="color:#C00;font-weight:bold;font-size:14px">ก่อนโอนเงิน โปรดตรวจสอบชื่อผู้รับเงินในแอปธนาคารให้ตรงกับ “'.h(pay_payee()).'”</p>'
         .'<hr style="border:0;border-top:1px solid #ddd;margin:18px 0"><p style="font-size:13px;color:#777">'.h(AUTO_DOC_NOTE).' หากพบข้อผิดพลาดกรุณาติดต่อ'.h($school).(sb_cfg()['tel'] !== '' ? ' โทร. '.h(sb_cfg()['tel']) : '').'</p></div>';
-    $e = mail_send((string) ($c['email'] ?? ''), $title.' — '.$school, $html);
+    // แนบไฟล์ PDF: ใบแจ้งหนี้ และหนังสือสัญญา (ถ้ายอดนี้มาจากสัญญา)
+    $files = [];
+    if (function_exists('sb_pdf')) {
+        if (($pdf = sb_pdf($docId)) !== '') {
+            $files[] = [pdf_filename('ใบแจ้งหนี้'.(($doc['no'] ?? '') !== '' ? ' '.$doc['no'] : '')), $pdf];
+        }
+        $ctId = (string) ($b['contract'] ?? '');
+        if ($ctId !== '' && ($ct = sb_doc($ctId)) && ($pdf = sb_pdf($ctId)) !== '') {
+            $files[] = [pdf_filename('สัญญา'.(($ct['no'] ?? '') !== '' ? ' '.$ct['no'] : '')), $pdf];
+        }
+    }
+    if ($files) {
+        $html = str_replace('<p style="margin:20px 0"><a href="'.h($url).'"', '<p>แนบไฟล์ '.h(implode(' และ ', array_map(fn($f) => preg_replace('/(_.*)?\.pdf$/u', '', $f[0]), $files))).' (PDF) มาพร้อมอีเมลนี้</p><p style="margin:20px 0"><a href="'.h($url).'"', $html);
+    }
+    $e = mail_send((string) ($c['email'] ?? ''), $title.' — '.$school, $html, $files);
     $b['notified'] = array_slice(array_merge((array) ($b['notified'] ?? []), [[date('Y-m-d H:i:s'), $e === '' ? 'ok' : $e]]), -10);
     bill_put($billId, $b);
     return [$e === '', $e === '' ? 'ส่งการแจ้งเตือนในระบบ และอีเมลไปที่ '.$c['email'].' แล้ว' : 'แจ้งเตือนในระบบแล้ว แต่ '.$e];
@@ -890,7 +909,11 @@ function slip_receipt_mail(string $id): void
             .'<p style="margin:20px 0"><a href="'.h($link).'" style="background:#1E8449;color:#fff;padding:10px 18px;border-radius:5px;text-decoration:none;display:inline-block">เปิด / พิมพ์ใบเสร็จรับเงิน</a></p>'
             .'<p style="font-size:13px;color:#555">ต้องเข้าสู่ระบบก่อนจึงจะเปิดใบเสร็จได้'.($isCust ? ' (เข้าสู่ระบบด้วยอีเมลหรือเบอร์โทรที่ใช้สมัคร)' : '').': '.h(cust_portal_url()).'</p>'
             .'<hr style="border:0;border-top:1px solid #ddd;margin:18px 0"><p style="font-size:13px;color:#777">'.h(AUTO_DOC_NOTE).' หากพบข้อผิดพลาดกรุณาติดต่อ'.h($school).(sb_cfg()['tel'] !== '' ? ' โทร. '.h(sb_cfg()['tel']) : '').'</p></div>';
-        $e = mail_send($to, $title.' — '.$school, $html);
+        $pdf = function_exists('rc_pdf') ? rc_pdf($s) : '';
+        if ($pdf !== '') {
+            $html = str_replace('<p style="margin:20px 0"><a href="'.h($link).'"', '<p>แนบไฟล์ใบเสร็จรับเงิน (PDF) มาพร้อมอีเมลนี้</p><p style="margin:20px 0"><a href="'.h($link).'"', $html);
+        }
+        $e = mail_send($to, $title.' — '.$school, $html, $pdf !== '' ? [[pdf_filename('ใบเสร็จรับเงิน '.$s['rc_no']), $pdf]] : []);
     }
     $s['mailed'] = [date('Y-m-d H:i:s'), $to, $e === '' ? 'ok' : $e];
     slip_put($id, $s);

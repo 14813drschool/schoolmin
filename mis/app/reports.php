@@ -543,7 +543,9 @@ function rpt_run(): string
         if ($sid) {
             $list = array_values(array_filter($list, fn($s) => (int) $s['id'] === $sid));
         }
-        rpt_card($list, $y, $t, ($_GET['mode'] ?? '') === 'year' ? 'year' : 'term');
+        // ใบรายงานผลการเรียน = หน้าผลการเรียนของ ปพ.6 แบบเดียวกับที่ครูพิมพ์
+        $year = ($_GET['mode'] ?? '') === 'year';
+        pp6_learn_pages($list, $y, $year ? [1, 2] : [$t], 'ผลการเรียน '.rpt_room_name($rid).($sid && $list ? ' '.$list[0]['name'] : '').' '.($year ? 'ปีการศึกษา '.$y : 'ภาคเรียนที่ '.$t.'/'.$y));
     }
     if ($doc === 'course' || $doc === 'blank') {
         $mine = [];
@@ -607,7 +609,7 @@ function rpt_forms(string $base): string
     $o = '<div style="width:983px;margin:0 auto 8px;text-align:left"><form method="get" action="'.h($base).'"><input type="hidden" name="module" value="'.h($_GET['module'] ?? 'admin').'"/><input type="hidden" name="option" value="'.h($_GET['option'] ?? 'print_docs').'"/>'
         .'<b>ภาคเรียน</b> '.sel('yt', $terms, $yt, 'onchange="this.form.submit()" style="height:26px"').'</form></div><div style="width:983px;margin:0 auto">';
     $o .= $rooms ? $f('card', 'ห้อง '.sel('room', $rooms, '', 'class="rpt-room" style="height:26px;max-width:140px"').' นักเรียน '.$stuSel.' '.$sel('mode', ['term' => 'รายภาคเรียน', 'year' => 'ทั้งปีการศึกษา (ภาค 1+2)'], 'term', 200),
-        'หน้าละ 1 คน มีผลการเรียนทุกรายวิชา เวลาเรียน GPA/GPAX คุณลักษณะฯ การอ่านฯ สมรรถนะ ลายเซ็น และส่วนส่งคืนผู้ปกครอง (เลือกนักเรียนเป็น "ทั้งห้อง" เพื่อพิมพ์ทั้งห้อง)')
+        'หน้าละ 1 คน รูปแบบเดียวกับหน้าผลการเรียนใน ปพ.6 ที่ครูพิมพ์ (ผลการเรียนทุกรายวิชา เวลาเรียน เกรดเฉลี่ย กิจกรรมพัฒนาผู้เรียน และลายเซ็น) — เลือกนักเรียนเป็น "ทั้งห้อง" เพื่อพิมพ์ทั้งห้อง')
         .$f('room', 'ห้อง '.$sel('room', $rooms, '', 140), 'ตารางผลการเรียนทุกรายวิชาของนักเรียนทั้งห้อง พร้อม GPA และอันดับในห้อง (A4 แนวนอน)') : '';
     $o .= $courses ? $f('course', 'รายวิชา '.$sel('course', ['0' => '- ทุกรายวิชา -'] + $courses, '0', 420).($teachers ? ' ครูผู้สอน '.$sel('teacher', ['0' => '- ทุกคน -'] + $teachers, '0', 220) : ''),
         'รายชื่อนักเรียนพร้อมคะแนนระหว่างภาค ปลายภาค รวม ผลการเรียน เวลาเรียน สรุปจำนวนแต่ละเกรด และช่องลงนาม (หน้าละ 1 รายวิชา)')

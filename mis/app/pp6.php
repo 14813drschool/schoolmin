@@ -212,6 +212,11 @@ function pp6_fld(string $label, string $val, int $w, string $st = 'padding-top:1
 /** ระยะขอบที่แนะนำ [top, right, bottom, left] (มม.) */
 function pp6_page(array $s, string $sub, string $tabs, string $style, string $body, array $mg, string $size = 'A4'): void
 {
+    // พิมพ์รวมทั้งห้อง (หน้าวิชาการ): เก็บเนื้อหาไว้แทนการแสดงผล
+    if (isset($GLOBALS['pp6_capture'])) {
+        $GLOBALS['pp6_capture'][] = ['style' => $style, 'body' => $body, 'mg' => $mg];
+        return;
+    }
     mis_headers();
     [$t, $r, $b, $l] = $mg;
     echo '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">'
@@ -665,4 +670,28 @@ function act_task_info_pp6_Save(): void
         md_set('pp6c', $sid, yt(), '', array_filter($c) ? json_encode($c, JSON_UNESCAPED_UNICODE) : null);
     }
     redirect('?module=task&option=info_pp6&msg=saved');
+}
+
+/** พิมพ์ ปพ.6 หน้าผลการเรียนรายภาค (แบบเดียวกับที่ครูพิมพ์) ของนักเรียนหลายคนต่อกัน — $terms = [1] / [2] / [1, 2] */
+function pp6_learn_pages(array $students, int $year, array $terms, string $title): void
+{
+    $keep = $_GET;
+    $GLOBALS['pp6_capture'] = [];
+    foreach ($students as $st) {
+        foreach ($terms as $t) {
+            $_GET = ['StudentId' => (int) $st['id'], 'Tab' => 6, 'Year' => $year, 'Term' => $t, 'subtab' => $t === 2 ? 4 : 1];
+            act_task_report_pp6_Print();
+        }
+    }
+    $pages = $GLOBALS['pp6_capture'];
+    unset($GLOBALS['pp6_capture']);
+    $_GET = $keep;
+    if (!$pages) {
+        rpt_print('ไม่สามารถพิมพ์ได้', '<div class="page"><h3>ไม่พบนักเรียน</h3></div>');
+    }
+    $body = '';
+    foreach ($pages as $i => $pg) {
+        $body .= '<div style="'.($i < count($pages) - 1 ? 'page-break-after:always;' : '').'margin-bottom:24px">'.$pg['body'].'</div>';
+    }
+    pp6_page(['name' => $title], $title, '', $pages[0]['style'], $body, $pages[0]['mg']);
 }

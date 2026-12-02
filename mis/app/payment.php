@@ -605,31 +605,23 @@ function mail_send(string $to, string $subject, string $html, array $files = [])
     }
 }
 
-/* ---------------------------------------------------------------- ผู้ลงนามในเอกสารที่ระบบออกอัตโนมัติ (ใบแจ้งหนี้) md cfg auto_sign = {pid, pos, hide} */
+/* ---------------------------------------------------------------- ผู้ลงนามในเอกสารที่ระบบออกอัตโนมัติ (ใบแจ้งหนี้) — เลือกในหน้าต่างก่อนสร้างเอกสาร */
 
-/** ผู้ลงนามของเอกสารอัตโนมัติ: ['sign_name', 'sign_pos', 'sign_pid', 'sign_hide'] (ไม่ได้ตั้งค่า = ผู้ลงนามเริ่มต้นของงานสารบรรณ) */
+/** ผู้ลงนาม: บุคลากรที่เลือก (ตำแหน่งตามข้อมูลบุคลากร) ไม่งั้น = ผู้ลงนามเริ่มต้นของงานสารบรรณ */
 function auto_sign(int $pick = 0): array
 {
-    $a = json_decode((string) md_get('cfg', 'auto_sign'), true) ?: [];
     $sb = sb_cfg();
-    if ($pick > 0 && $pick !== (int) ($a['pid'] ?? 0) && isset(personnel_options()[$pick])) {
-        // เลือกผู้ลงนามคนอื่นตอนออกเอกสาร: ตำแหน่ง = ตำแหน่งของบุคลากรคนนั้น
+    if ($pick > 0 && isset(personnel_options()[$pick])) {
         $pos = '';
         foreach (personnel_rows() as $p) {
             if ((int) $p['id'] === $pick) {
                 $pos = (string) cat('position', $p['position'] ?? '', '');
             }
         }
-        return ['sign_name' => (string) personnel_options()[$pick], 'sign_pos' => $pos !== '' ? $pos : (string) $sb['sign_pos'], 'sign_pid' => $pick, 'sign_hide' => !empty($a['hide']) ? '1' : ''];
+        return ['sign_name' => (string) personnel_options()[$pick], 'sign_pos' => $pos !== '' ? $pos : (string) $sb['sign_pos'], 'sign_pid' => $pick, 'sign_hide' => ''];
     }
-    $pid = (int) ($a['pid'] ?? 0);
-    $name = $pid ? (string) (personnel_options()[$pid] ?? '') : '';
-    if ($name === '') {
-        $name = (string) $sb['sign_name'];
-        $pid = person_id_by_name($name);
-    }
-    $pos = trim((string) ($a['pos'] ?? '')) !== '' ? (string) $a['pos'] : (string) $sb['sign_pos'];
-    return ['sign_name' => $name, 'sign_pos' => $pos, 'sign_pid' => $pid, 'sign_hide' => !empty($a['hide']) ? '1' : ''];
+    $name = (string) $sb['sign_name'];
+    return ['sign_name' => $name, 'sign_pos' => (string) $sb['sign_pos'], 'sign_pid' => person_id_by_name($name), 'sign_hide' => ''];
 }
 
 /** ช่องเลือกผู้ลงนาม (บุคลากร พร้อมบอกว่ามีลายเซ็นหรือยัง) */
@@ -640,36 +632,6 @@ function sign_pick(string $name, int $sel, string $first, string $attr = ''): st
         $o .= '<option value="'.(int) $id.'"'.((int) $id === $sel ? ' selected' : '').'>'.h($n.(person_sign_url((int) $id) !== '' ? '  ✓ มีลายเซ็น' : '  (ยังไม่มีลายเซ็น)')).'</option>';
     }
     return '<select name="'.h($name).'" '.$attr.'>'.$o.'</select>';
-}
-
-/** หน้าตั้งค่าผู้ลงนามเอกสารอัตโนมัติ */
-function adm_auto_sign(bool $post)
-{
-    if ($post) {
-        $pid = (int) ($_POST['pid'] ?? 0);
-        md_set('cfg', 'auto_sign', '', '', json_encode(['pid' => isset(personnel_options()[$pid]) ? $pid : 0, 'pos' => mb_substr(trim(str_replace("\r", '', (string) ($_POST['pos'] ?? ''))), 0, 300), 'hide' => !empty($_POST['hide']) ? 1 : 0], JSON_UNESCAPED_UNICODE));
-        admin_done('auto_sign');
-    }
-    $a = json_decode((string) md_get('cfg', 'auto_sign'), true) ?: [];
-    $sb = sb_cfg();
-    $opts = ['0' => '- ผู้ลงนามเริ่มต้นของงานสารบรรณ ('.$sb['sign_name'].') -'];
-    foreach (personnel_options() as $id => $n) {
-        $opts[$id] = $n.(person_sign_url((int) $id) !== '' ? '  ✓ มีลายเซ็น' : '  (ยังไม่มีลายเซ็น)');
-    }
-    $cur = auto_sign();
-    $img = $cur['sign_pid'] ? person_sign_url((int) $cur['sign_pid']) : '';
-    $rows = [
-        ['ผู้ลงนาม', sel('pid', $opts, (string) (int) ($a['pid'] ?? 0), 'style="height:26px;max-width:520px"')
-            .'<div class="gray_12" style="font-size:11px;margin-top:2px">ลายเซ็นใช้ไฟล์ที่อัปโหลดไว้ที่เมนู "กำหนดข้อมูลบุคลากร" ของผู้ลงนาม</div>', false],
-        ['ตำแหน่งใต้ลายเซ็น', '<textarea name="pos" class="general radius grayborder" style="width:420px;height:52px" placeholder="'.h((string) $sb['sign_pos']).'">'.h((string) ($a['pos'] ?? '')).'</textarea>'
-            .'<div class="gray_12" style="font-size:11px;margin-top:2px">เว้นว่าง = '.h(str_replace("\n", ' / ', (string) $sb['sign_pos'])).' (พิมพ์ได้หลายบรรทัด)</div>', false],
-        ['ลายเซ็น', '<label><input type="checkbox" name="hide" value="1"'.(!empty($a['hide']) ? ' checked' : '').' style="width:auto;height:auto;vertical-align:-2px"/> ไม่แสดงลายเซ็น (เว้นที่ให้เซ็นมือ)</label>', false],
-        ['ตัวอย่างที่จะใช้', '<div style="display:inline-block;text-align:center;min-width:260px;padding:6px 14px;border:1px dashed #bbb;border-radius:6px;background:#fff">'
-            .($img !== '' && $cur['sign_hide'] === '' ? '<img src="'.h($img).'" style="height:56px;max-width:240px"/>' : '<div style="height:56px;line-height:56px;color:#999">'.($cur['sign_hide'] !== '' ? '(ไม่แสดงลายเซ็น)' : '(ผู้ลงนามยังไม่มีลายเซ็น)').'</div>')
-            .'<div>('.h($cur['sign_name']).')</div><div>'.nl2br(h($cur['sign_pos'])).'</div></div>', false],
-    ];
-    return ['ตั้งค่าผู้ลงนามเอกสารอัตโนมัติ', '<div style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">ใช้กับเอกสารที่ระบบสร้างอัตโนมัติ (ใบแจ้งหนี้จากปุ่ม "สร้างเอกสารอัตโนมัติ" / "ส่งแจ้งเตือน") ที่ออกหลังจากบันทึก — เอกสารที่สร้างไปแล้วแก้ผู้ลงนามได้ที่หน้าแก้ไขเอกสารฉบับนั้น</div>'
-        .admin_form('ผู้ลงนามในเอกสารอัตโนมัติ', a_url('auto_sign'), $rows, a_url('bill'))];
 }
 
 /** หน้าตั้งค่าอีเมลส่งเอกสาร */
@@ -768,7 +730,7 @@ function person_pos(int $pid): string
     return '';
 }
 
-/** ผู้ลงนามเริ่มต้นตอนออกเอกสาร = คนที่เข้าระบบอยู่ (ถ้าเป็นบุคลากร) ไม่งั้นตามตั้งค่าผู้ลงนามเอกสารอัตโนมัติ */
+/** ผู้ลงนามเริ่มต้นตอนออกเอกสาร = คนที่เข้าระบบอยู่ (ถ้าเป็นบุคลากร) ไม่งั้นผู้ลงนามเริ่มต้นของงานสารบรรณ */
 function sign_default_pid(): int
 {
     $me = (int) (me()['id'] ?? 0);
@@ -816,6 +778,29 @@ function inv_form_over(): array
         $o += ['sign_name' => $name, 'sign_pid' => $pid, 'sign_pos' => $t('s_pos', 300)];
     }
     return $o;
+}
+
+/** หน้าต่าง popup สำหรับหน้าตรวจรายละเอียดใบแจ้งหนี้ (โหลดฟอร์มจาก ?func=Issue มาแสดง) */
+function bill_issue_modal(): string
+{
+    return '<div id="issueModal" style="display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.45);z-index:9999;overflow:auto;-webkit-overflow-scrolling:touch">'
+        .'<div style="background:#fff;width:1010px;max-width:calc(100% - 16px);margin:24px auto;border-radius:8px;padding:12px 10px 14px;position:relative;box-sizing:border-box">'
+        .'<a href="#" id="issueX" title="ปิด" style="position:absolute;right:12px;top:4px;font-size:26px;line-height:1;text-decoration:none;color:#666">&times;</a>'
+        .'<div id="issueBody" style="overflow-x:auto"></div></div></div>'
+        .'<script>(function(){var M=document.getElementById("issueModal"),B=document.getElementById("issueBody");'
+        .'function close(){M.style.display="none";B.innerHTML="";document.body.style.overflow="";}'
+        .'document.getElementById("issueX").onclick=function(e){e.preventDefault();close();};'
+        .'M.addEventListener("click",function(e){if(e.target===M)close();});'
+        .'document.addEventListener("keydown",function(e){if(e.key==="Escape"&&M.style.display==="block")close();});'
+        .'document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a.bill-issue");if(!a)return;e.preventDefault();'
+        .'M.style.display="block";document.body.style.overflow="hidden";B.innerHTML="<div style=\"padding:30px;text-align:center;color:#666\">กำลังโหลด...</div>";'
+        .'fetch(a.href,{credentials:"same-origin"}).then(function(r){return r.text();}).then(function(t){'
+        .'var d=new DOMParser().parseFromString(t,"text/html"),fc=d.querySelector(".form_content");if(!fc||!fc.querySelector("form")){location.href=a.href;return;}'
+        .'var nt=fc.previousElementSibling;B.innerHTML=(nt&&nt.classList.contains("gray_12")?nt.outerHTML:"")+fc.outerHTML;'
+        .'var f=B.querySelector("form");f.removeAttribute("name");f.id="issueForm";'
+        .'var s=B.querySelector("#Savebtns");if(s){s.removeAttribute("onclick");s.addEventListener("click",function(ev){ev.preventDefault();s.style.pointerEvents="none";s.style.opacity=".6";f.submit();});}'
+        .'var c=B.querySelector("#Clearbtns");if(c)c.addEventListener("click",function(ev){ev.preventDefault();close();});'
+        .'}).catch(function(){location.href=a.href;});});})();</script>';
 }
 
 /** หน้ากรอก/แก้รายละเอียดใบแจ้งหนี้ก่อนสร้าง หรือก่อนส่งแจ้งเตือน (?func=Issue&id=..&mode=make|notify) */
@@ -1564,7 +1549,7 @@ function adm_bill(bool $post)
         : '<div style="width:983px;box-sizing:border-box;margin:0 auto 10px;text-align:left;padding:8px 14px;border-left:5px solid #1E8449;background:#EAFAF1;border-radius:4px;font-size:13px;color:#1E8449"><i class="fa fa-check-circle"></i> รายการรอชำระทุกรายการสร้างเอกสารและส่งอีเมลแจ้งผู้สมัครแล้ว</div>';
     $mc = mail_cfg();
     $mailNote = $mc['host'] === '' ? '<div style="width:983px;margin:0 auto 8px;text-align:left;font-size:12px;color:#B9770E">ยังไม่ได้ตั้งค่าอีเมล — ปุ่ม "ส่งแจ้งเตือน" จะแจ้งเตือนในหน้าผู้สมัครได้ แต่ยังส่งอีเมลไม่ได้ <a href="'.h(a_url('mail_cfg')).'">ตั้งค่าอีเมลส่งเอกสาร</a></div>' : '';
-    return ['ยอดที่ต้องชำระ', $bmsg.$banner.$mailNote.($verr !== '' ? msg_box(h($verr), false) : '').$filter.list_table('ยอดที่ต้องชำระของผู้สมัคร/ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ผู้สมัคร', 'รายการ', 'กำหนดชำระ', 'ยอดเงิน', 'สถานะ', ['', ' style="width:110px"']], $rows,
+    return ['ยอดที่ต้องชำระ', bill_issue_modal().$bmsg.$banner.$mailNote.($verr !== '' ? msg_box(h($verr), false) : '').$filter.list_table('ยอดที่ต้องชำระของผู้สมัคร/ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ผู้สมัคร', 'รายการ', 'กำหนดชำระ', 'ยอดเงิน', 'สถานะ', ['', ' style="width:110px"']], $rows,
         $i.' รายการ รวม '.money($sum).' บาท', btn('กำหนดยอดที่ต้องชำระ', a_url('bill', '&func=Edit'), 'add')), head_btn('เพิ่ม', a_url('bill', '&func=Edit'), 'add')];
 }
 
@@ -1595,7 +1580,7 @@ function bill_doc_cell(string $id, array $b): string
     $o = ($warn !== '' ? '<div>'.$warn.'</div>' : '').'<div style="margin-top:3px">'.($has ? '<a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($doc))).'" target="_blank" style="font-size:11px">ใบแจ้งหนี้</a>' : '');
     if (($b['status'] ?? '') === 'unpaid') {
         // เปิดหน้ากรอก/ตรวจรายละเอียดก่อนสร้างหรือส่ง
-        $lk = fn($mode, $label, $col) => '<a href="'.h(a_url('bill', '&func=Issue&id='.rawurlencode($id).'&mode='.$mode)).'" style="display:inline-block;font-size:11px;padding:1px 6px;margin:2px 1px;border:1px solid #bbb;border-radius:3px;background:#f6f6f6;color:'.$col.';text-decoration:none">'.$label.'</a>';
+        $lk = fn($mode, $label, $col) => '<a class="bill-issue" href="'.h(a_url('bill', '&func=Issue&id='.rawurlencode($id).'&mode='.$mode)).'" style="display:inline-block;font-size:11px;padding:1px 6px;margin:2px 1px;border:1px solid #bbb;border-radius:3px;background:#f6f6f6;color:'.$col.';text-decoration:none">'.$label.'</a>';
         $o .= ($has ? '' : $lk('make', 'สร้างเอกสารอัตโนมัติ', '#1F618D')).$lk('notify', 'ส่งแจ้งเตือน', '#1E8449');
     }
     $n = (array) ($b['notified'] ?? []);

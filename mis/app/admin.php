@@ -107,10 +107,10 @@ const PAY_MODE_EXTRA = ['sb_letter' => ['Print'], 'password' => ['']];
 function admin_modules(): array
 {
     static $m = null;
-    if ($m === null && pay_mode()) {
-        return $m = ['finance' => ['รับชำระเงินค่าบำรุงการศึกษา', 'finance', finance_menu(), 'รับชำระเงิน']];
+    if ($m !== null) {
+        return $m;
     }
-    return $m ??= [
+    $m = [
         'main' => ['ทะเบียนและข้อมูลหลัก', 'main', main_menu()],
         'academic' => ['บริหารงานวิชาการ', 'academic', academic_menu()],
         'affairs' => ['บริหารงานกิจการนักเรียน', 'affairs', affairs_menu()],
@@ -122,6 +122,19 @@ function admin_modules(): array
             'กำหนดค่าเริ่มต้นของระบบ' => ['school' => 'ข้อมูลโรงเรียน', 'admins' => 'กำหนดผู้ดูแลระบบและสิทธิ์โมดูล', 'csv_import' => 'นำเข้าข้อมูลจากไฟล์ CSV', 'users' => 'บัญชีผู้ใช้', 'password' => 'เปลี่ยนรหัสผ่าน', 'teacher_view' => 'ไปหน้าครูผู้สอน'],
         ]],
     ];
+    if (pay_mode()) {
+        // ระบบรับชำระเงิน (/schoolpayment): ผู้ดูแลระบบ = เฉพาะการเงิน (ไประบบสารสนเทศเต็มที่ปุ่ม MIS)
+        // เจ้าหน้าที่ = การเงิน + เฉพาะโมดูลที่ได้รับสิทธิ์เพิ่ม (เช่น บริหารงานทั่วไป สำหรับเอกสารอิเล็กทรอนิกส์)
+        $mine = pay_full_admin() ? ['finance'] : array_diff(user_modules(), ['settings']);
+        $m = array_intersect_key($m, array_flip($mine));
+    }
+    return $m;
+}
+
+/** ผู้ดูแลระบบ (มีสิทธิ์การตั้งค่า) — ในระบบรับชำระเงินเห็นเฉพาะการเงิน และมีปุ่มไประบบสารสนเทศเต็ม */
+function pay_full_admin(): bool
+{
+    return in_array('settings', user_modules(), true);
 }
 
 /** โมดูลทั้งหมดที่มีเมนูนี้ */
@@ -439,7 +452,7 @@ function admin_home(): string
             .'<a class="x" href="javascript:void(0)" onclick="homeBox(\'\')" title="ปิด">&times;</a></div><div class="bd">'.$cols.'<div style="clear:both"></div></div></div>';
         $tiles .= '<div class="adm-tile'.(in_array($mk, $mine, true) ? '' : ' off').'" id="ht_'.$mk.'"><h2>'.h($name).'</h2><a onclick="homeBox(\''.$mk.'\')"><img src="../images/admin/'.$icon.'.svg" alt=""/></a></div>';
     }
-    if (pay_mode() && array_diff($mine, ['finance'])) {
+    if (pay_mode() && pay_full_admin()) {
         // ผู้ที่มีสิทธิ์โมดูลอื่นด้วย (เช่น แอดมิน): กลับไปหน้าระบบสารสนเทศเต็ม
         $tiles .= '<div class="adm-tile"><h2>ไประบบสารสนเทศ (MIS)</h2><a href="../"><img src="../images/admin/main.svg" alt=""/></a></div>';
     }

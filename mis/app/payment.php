@@ -714,7 +714,7 @@ function adm_mail_cfg(bool $post)
 }
 
 /** สร้างใบแจ้งหนี้ (งานสารบรรณ) จากยอดชำระ — มีแล้วไม่สร้างซ้ำ คืน [docId, ข้อผิดพลาด] */
-function bill_make_invoice(string $billId, int $signPid = 0): array
+function bill_make_invoice(string $billId, int $signPid = 0, array $over = []): array
 {
     $b = bill_get($billId);
     if (!$b) {
@@ -738,6 +738,7 @@ function bill_make_invoice(string $billId, int $signPid = 0): array
         'inv_cust' => (string) $b['cid'], 'inv_due' => (string) ($b['due'] ?? ''), 'inv_pay' => sb_invoice_pay_default(), 'inv_qr' => pay_cfg()['promptpay'] !== '' ? '1' : '',
         'inv_bill' => $billId, 'body' => AUTO_DOC_NOTE] + auto_sign($signPid) + [
         'by' => $by, 'created_by' => (int) (me()['id'] ?? 0), 'auto' => '1'];
+    $d = inv_apply_over($d, $over);
     $docId = (string) round(microtime(true) * 1000);
     md_set('sb_doc', $docId, (string) $by, '', json_encode($d, JSON_UNESCAPED_UNICODE));
     $b['invoice'] = $docId;
@@ -753,8 +754,151 @@ function cust_portal_url(string $q = ''): string
     return $proto.'://'.$host.'/student/'.($q !== '' ? '?'.$q : '');
 }
 
+
+/* ---------------------------------------------------------------- หน้ากรอกรายละเอียดก่อนออกใบแจ้งหนี้ / ส่งแจ้งเตือน */
+
+/** ตำแหน่งของบุคลากร (ชื่อตำแหน่ง) */
+function person_pos(int $pid): string
+{
+    foreach (personnel_rows() as $p) {
+        if ((int) $p['id'] === $pid) {
+            return (string) cat('position', $p['position'] ?? '', '');
+        }
+    }
+    return '';
+}
+
+/** ผู้ลงนามเริ่มต้นตอนออกเอกสาร = คนที่เข้าระบบอยู่ (ถ้าเป็นบุคลากร) ไม่งั้นตามตั้งค่าผู้ลงนามเอกสารอัตโนมัติ */
+function sign_default_pid(): int
+{
+    $me = (int) (me()['id'] ?? 0);
+    return isset(personnel_options()[$me]) ? $me : (int) auto_sign()['sign_pid'];
+}
+
+/** ช่องผู้ลงนาม + ตำแหน่ง + ซ่อนลายเซ็น (เลือกคนแล้วเติมตำแหน่งให้) */
+function sign_fields(string $pre, int $pid, string $pos, bool $hide, string $posLabel = 'ตำแหน่ง'): string
+{
+    $map = [];
+    foreach (personnel_rows() as $p) {
+        $map[(int) $p['id']] = (string) cat('position', $p['position'] ?? '', '');
+    }
+    $sid = $pre.'pid';
+    return '<div style="margin:2px 0">'.sign_pick($pre.'pid', $pid, '', 'id="'.$sid.'" class="general radius grayborder" style="height:28px;max-width:460px" onchange="var m='.h(json_encode($map, JSON_UNESCAPED_UNICODE)).',t=document.getElementById(\''.$pre.'pos\');if(t&&m[this.value]!==undefined&&m[this.value]!==\'\')t.value=m[this.value]"').'</div>'
+        .'<div style="margin:6px 0 2px">'.$posLabel.'<br><textarea name="'.$pre.'pos" id="'.$pre.'pos" class="general radius grayborder" style="width:460px;height:48px">'.h($pos).'</textarea></div>'
+        .'<label style="font-size:13px"><input type="checkbox" name="'.$pre.'hide" value="1"'.($hide ? ' checked' : '').' style="width:auto;height:auto;vertical-align:-2px"/> ไม่แสดงลายเซ็น (เว้นที่ให้เซ็นมือ)</label>';
+}
+
+/** ค่าที่แก้ได้ในหน้ากรอกรายละเอียด => ฟิลด์ของใบแจ้งหนี้ */
+function inv_apply_over(array $d, array $over): array
+{
+    foreach (['date', 'title', 'to', 'q_cust', 'inv_due', 'inv_pay', 'inv_qr', 'body', 'sign_name', 'sign_pos', 'sign_pid', 'sign_hide'] as $k) {
+        if (array_key_exists($k, $over)) {
+            $d[$k] = $over[$k];
+        }
+    }
+    if (isset($over['item']) && !empty($d['q_items'][0])) {
+        $d['q_items'][0][0] = (string) $over['item'];
+    }
+    return $d;
+}
+
+/** อ่านค่าจากฟอร์มหน้ากรอกรายละเอียดใบแจ้งหนี้ */
+function inv_form_over(): array
+{
+    $t = fn($k, $n = 500) => mb_substr(trim(str_replace("\r", '', (string) ($_POST[$k] ?? ''))), 0, $n);
+    $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $t('date')) ? $t('date') : date('Y-m-d');
+    $pid = (int) ($_POST['s_pid'] ?? 0);
+    $name = (string) (personnel_options()[$pid] ?? '');
+    $o = ['date' => $date, 'title' => $t('title', 300), 'to' => $t('to', 300), 'q_cust' => $t('q_cust', 1000), 'item' => $t('item', 500),
+        'inv_due' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $t('inv_due')) ? $t('inv_due') : '', 'inv_pay' => $t('inv_pay', 1500), 'inv_qr' => !empty($_POST['inv_qr']) ? '1' : '',
+        'body' => $t('body', 2000), 'sign_hide' => !empty($_POST['s_hide']) ? '1' : ''];
+    if ($name !== '') {
+        $o += ['sign_name' => $name, 'sign_pid' => $pid, 'sign_pos' => $t('s_pos', 300)];
+    }
+    return $o;
+}
+
+/** หน้ากรอก/แก้รายละเอียดใบแจ้งหนี้ก่อนสร้าง หรือก่อนส่งแจ้งเตือน (?func=Issue&id=..&mode=make|notify) */
+function adm_bill_Issue(bool $post)
+{
+    $bid = (string) ($_GET['id'] ?? '');
+    $mode = ($_GET['mode'] ?? '') === 'notify' ? 'notify' : 'make';
+    $b = bill_get($bid);
+    if (!$b || ($b['status'] ?? '') !== 'unpaid') {
+        return ['ออกใบแจ้งหนี้', msg_box('ไม่พบรายการ หรือรายการนี้ไม่ได้อยู่ในสถานะรอชำระ', false).'<p><a href="'.h(a_url('bill')).'">กลับ</a></p>'];
+    }
+    $c = cust_get((string) ($b['cid'] ?? '')) ?: [];
+    $docId = (string) ($b['invoice'] ?? '');
+    $doc = $docId !== '' && function_exists('sb_doc') ? (sb_doc($docId) ?: []) : [];
+    if (!$doc) {
+        $docId = '';
+    }
+    if ($post) {
+        $over = inv_form_over();
+        if ($doc) {
+            // ใบแจ้งหนี้มีอยู่แล้ว: บันทึกการแก้ไขลงฉบับเดิม
+            md_set('sb_doc', $docId, (string) ($doc['by'] ?? ''), '', json_encode(inv_apply_over($doc, $over), JSON_UNESCAPED_UNICODE));
+            $err = '';
+        } else {
+            [$docId, $err] = bill_make_invoice($bid, (int) ($over['sign_pid'] ?? 0), $over);
+        }
+        if ($err !== '') {
+            return ['ออกใบแจ้งหนี้', msg_box(h($err), false)];
+        }
+        $note = 'บันทึกใบแจ้งหนี้แล้ว';
+        if ($mode === 'notify') {
+            [$ok, $m] = bill_notify($bid, 0, !empty($_POST['send_mail']));
+            $note = $m;
+        }
+        redirect(a_url('bill', '&issued='.rawurlencode($docId).'&note='.rawurlencode(mb_substr($note, 0, 200))));
+    }
+    // ค่าเริ่มต้น: จากใบแจ้งหนี้เดิม (ถ้ามี) ไม่งั้นค่าที่ระบบจะออกให้ — ผู้ลงนาม = คนที่เข้าระบบอยู่
+    $tax = ($c['taxid'] ?? '') !== '' ? 'เลขประจำตัวผู้เสียภาษี/บัตรประชาชน '.$c['taxid'] : '';
+    $v = $doc ?: ['date' => date('Y-m-d'), 'title' => (string) $b['title'], 'to' => $c ? cust_label($c) : '', 'q_cust' => trim(trim((string) ($c['address'] ?? ''))."\n".$tax),
+        'q_items' => [[(string) $b['title']]], 'inv_due' => (string) ($b['due'] ?? ''), 'inv_pay' => sb_invoice_pay_default(), 'inv_qr' => pay_cfg()['promptpay'] !== '' ? '1' : '', 'body' => AUTO_DOC_NOTE];
+    if (!$doc) {
+        $as = auto_sign(sign_default_pid());
+        $v += $as;
+    }
+    $spid = (int) ($v['sign_pid'] ?? 0) ?: sign_default_pid();
+    $spos = (string) ($v['sign_pos'] ?? '');
+    if ($spos === '') {
+        $spos = person_pos($spid) ?: (string) sb_cfg()['sign_pos'];
+    }
+    $inp = fn($k, $val, $w = 460, $type = 'text') => '<input type="'.$type.'" name="'.$k.'" value="'.h((string) $val).'" class="general radius grayborder" style="width:'.$w.'px;height:28px"/>';
+    $ta = fn($k, $val, $hgt = 60) => '<textarea name="'.$k.'" class="general radius grayborder" style="width:460px;height:'.$hgt.'px">'.h((string) $val).'</textarea>';
+    $fmt = (string) (sb_cfg()['fmt_invoice'] ?? '{n}/{y}');
+    $no = $doc ? (string) ($doc['no'] ?? '') : 'ออกเลขอัตโนมัติเมื่อบันทึก';
+    $email = trim((string) ($c['email'] ?? ''));
+    $mc = mail_cfg();
+    $rows = [
+        ['ผู้สมัคร / ผู้ซื้อบริการ', '<b>'.h($c ? cust_label($c) : '-').'</b>'.($email !== '' ? ' <span class="gray_12">'.h($email).'</span>' : ''), false],
+        ['เลขที่ใบแจ้งหนี้', h($no), false],
+        ['วันที่', $inp('date', (string) ($v['date'] ?? date('Y-m-d')), 180, 'date'), false],
+        ['เรื่อง', $inp('title', (string) ($v['title'] ?? '')), false],
+        ['เรียน', $inp('to', (string) ($v['to'] ?? '')), false],
+        ['ที่อยู่ / ข้อมูลผู้ซื้อ', $ta('q_cust', (string) ($v['q_cust'] ?? '')), false],
+        ['รายการ', $inp('item', (string) ($v['q_items'][0][0] ?? $b['title'])).'<div class="gray_12" style="font-size:11px">จำนวนเงิน <b>'.money($b['amount']).'</b> บาท (แก้ยอดเงินได้ที่รายการยอดที่ต้องชำระ)</div>', false],
+        ['กำหนดชำระภายใน', $inp('inv_due', (string) ($v['inv_due'] ?? ''), 180, 'date'), false],
+        ['ช่องทางการชำระเงิน', $ta('inv_pay', (string) ($v['inv_pay'] ?? ''), 80).'<br><label style="font-size:13px"><input type="checkbox" name="inv_qr" value="1"'.(($v['inv_qr'] ?? '') !== '' ? ' checked' : '').' style="width:auto;height:auto;vertical-align:-2px"/> แสดง QR พร้อมเพย์ในใบแจ้งหนี้</label>', false],
+        ['หมายเหตุท้ายเอกสาร', $ta('body', (string) ($v['body'] ?? ''), 50), false],
+        ['ผู้ลงนาม', sign_fields('s_', $spid, $spos, ($v['sign_hide'] ?? '') !== ''), false],
+    ];
+    if ($mode === 'notify') {
+        $rows[] = ['การส่ง', '<label><input type="checkbox" name="send_mail" value="1"'.($email !== '' && $mc['host'] !== '' ? ' checked' : ' disabled').' style="width:auto;height:auto;vertical-align:-2px"/> ส่งอีเมลใบแจ้งหนี้'.($email !== '' ? ' ไปที่ <b>'.h($email).'</b>' : '').' พร้อมไฟล์ PDF'.(($b['contract'] ?? '') !== '' ? ' (ใบแจ้งหนี้ + หนังสือสัญญา)' : '').'</label>'
+            .($email === '' ? '<div style="color:#C0392B;font-size:12px">ผู้สมัครไม่มีอีเมล — แจ้งเตือนในหน้าผู้สมัครได้อย่างเดียว</div>' : ($mc['host'] === '' ? '<div style="color:#B9770E;font-size:12px">ยังไม่ได้ตั้งค่าอีเมล (SMTP)</div>' : ''))
+            .'<div class="gray_12" style="font-size:12px">ระบบจะแจ้งเตือนในหน้าผู้สมัครทุกครั้ง</div>', false];
+    }
+    $title = $mode === 'notify' ? 'ตรวจรายละเอียดใบแจ้งหนี้ก่อนส่งแจ้งเตือน' : ($doc ? 'แก้ไขรายละเอียดใบแจ้งหนี้' : 'ตรวจรายละเอียดก่อนสร้างใบแจ้งหนี้');
+    $form = admin_form($title, a_url('bill', '&func=Issue&id='.rawurlencode($bid).'&mode='.$mode), $rows, a_url('bill'));
+    $label = $mode === 'notify' ? '✓ บันทึกและส่งแจ้งเตือน' : ($doc ? '✓ บันทึกการแก้ไข' : '✓ สร้างใบแจ้งหนี้');
+    $form = preg_replace('#<span style="float:left;width:70px">(<a [^>]*id="Savebtns">)(<img[^>]*/>).*?(</a>)#s', '<span style="float:left;margin-right:8px">$1$2 '.$label.'$3', $form, 1) ?? $form;
+    return [$title, '<div style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">ตรวจและแก้ข้อมูลได้ในหน้านี้ที่เดียว แล้วกดปุ่มด้านล่าง'.($doc ? ' — <a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($docId))).'" target="_blank">ดูใบแจ้งหนี้ปัจจุบัน</a>' : '').'</div>'.$form];
+}
+
+
 /** แจ้งเตือนผู้สมัคร: ในระบบ + อีเมล (สร้างใบแจ้งหนี้ให้ก่อนถ้ายังไม่มี) คืน [ส่งอีเมลสำเร็จ, ข้อความ] */
-function bill_notify(string $billId, int $signPid = 0): array
+function bill_notify(string $billId, int $signPid = 0, bool $sendMail = true): array
 {
     $b = bill_get($billId);
     if (!$b || ($b['status'] ?? '') !== 'unpaid') {
@@ -803,6 +947,11 @@ function bill_notify(string $billId, int $signPid = 0): array
     }
     if ($files) {
         $html = str_replace('<p style="margin:20px 0"><a href="'.h($url).'"', '<p>แนบไฟล์ '.h(implode(' และ ', array_map(fn($f) => preg_replace('/(_.*)?\.pdf$/u', '', $f[0]), $files))).' (PDF) มาพร้อมอีเมลนี้</p><p style="margin:20px 0"><a href="'.h($url).'"', $html);
+    }
+    if (!$sendMail) {
+        $b['notified'] = array_slice(array_merge((array) ($b['notified'] ?? []), [[date('Y-m-d H:i:s'), 'แจ้งเตือนในระบบ (ไม่ส่งอีเมล)']]), -10);
+        bill_put($billId, $b);
+        return [true, 'แจ้งเตือนในหน้าผู้สมัครแล้ว (ไม่ได้ส่งอีเมล)'];
     }
     $e = mail_send((string) ($c['email'] ?? ''), $title.' — '.$school, $html, $files);
     $b['notified'] = array_slice(array_merge((array) ($b['notified'] ?? []), [[date('Y-m-d H:i:s'), $e === '' ? 'ok' : $e]]), -10);
@@ -909,7 +1058,31 @@ function rc_next(int $by): int
 }
 
 /** อนุมัติสลิป: ออกเลขใบเสร็จ + ปิดยอด (ผู้สมัคร) / บันทึกการชำระภาคเรียน (นักเรียน) */
-function slip_approve(string $id, int $signPid = 0): string
+/** รายละเอียดใบเสร็จที่แก้ได้ก่อนกดอนุมัติ (หน้าตรวจสลิป) — ผู้ลงนามเริ่มต้น = คนที่เข้าระบบอยู่ */
+function slip_rc_fields(array $s): string
+{
+    $pid = sign_default_pid();
+    if (str_starts_with((string) $s['owner'], 's')) {
+        [$yy, $tt] = array_pad(explode('/', (string) $s['ref']), 2, '');
+        $item = 'ค่าบำรุงการศึกษา ภาคเรียนที่ '.$tt.' ปีการศึกษา '.$yy;
+    } else {
+        $item = (string) ($s['title'] ?? '');
+    }
+    $o = (string) $s['owner'];
+    $email = str_starts_with($o, 'c') ? trim((string) (cust_get(substr($o, 1))['email'] ?? '')) : (function_exists('stinfo') ? trim((string) (stinfo((int) substr($o, 1))['email'] ?? '')) : '');
+    $mc = mail_cfg();
+    $row = fn($k, $v) => '<tr><td style="padding:4px 10px 4px 0;width:150px;vertical-align:top;color:#555">'.$k.'</td><td style="padding:4px 0">'.$v.'</td></tr>';
+    return '<div style="margin:4px 0 10px;padding:10px;border:1px solid #e3e3e3;border-radius:4px;background:#fff"><b>รายละเอียดใบเสร็จ</b> <span class="gray_12">(แก้ได้ก่อนกดอนุมัติ)</span><table style="font-size:13px;margin-top:4px">'
+        .$row('วันที่ออกใบเสร็จ', '<input type="date" name="rc_date" value="'.date('Y-m-d').'" class="general radius grayborder" style="height:26px"/>')
+        .$row('รายการ', '<input type="text" name="rc_item" value="'.h($item).'" class="general radius grayborder" style="width:460px;height:26px"/><div class="gray_12" style="font-size:11px">จำนวนเงิน '.money($s['amount']).' บาท ตามยอดที่ต้องชำระ</div>')
+        .$row('ผู้ลงนาม (ผู้รับเงิน)', sign_fields('r_', $pid, 'ฝ่ายการเงิน', false, 'บรรทัดใต้ชื่อ'))
+        .$row('อีเมล', '<label><input type="checkbox" name="rc_mail" value="1"'.($email !== '' && $mc['host'] !== '' ? ' checked' : ' disabled').' style="width:auto;height:auto;vertical-align:-2px"/> ส่งอีเมลใบเสร็จ (แนบ PDF)'.($email !== '' ? ' ไปที่ <b>'.h($email).'</b>' : '').'</label>'
+            .($email === '' ? '<div class="gray_12" style="font-size:11px">ผู้ชำระไม่มีอีเมลในระบบ</div>' : ($mc['host'] === '' ? '<div style="color:#B9770E;font-size:11px">ยังไม่ได้ตั้งค่าอีเมล (SMTP)</div>' : '')))
+        .'</table></div>';
+}
+
+/** อนุมัติสลิปและออกใบเสร็จ — $opt (จากหน้าตรวจสลิป): sign_pid, pos, hide, date, item, mail */
+function slip_approve(string $id, int $signPid = 0, array $opt = []): string
 {
     $s = slip_get($id);
     if (!$s || ($s['status'] ?? '') !== 'pending') {
@@ -921,7 +1094,15 @@ function slip_approve(string $id, int $signPid = 0): string
     $s['rc_by'] = $by;
     $s['rc_num'] = $n;
     $s['rc_no'] = strtr((string) (pay_cfg()['rc_fmt'] ?: '{n}/{y}'), ['{n}' => (string) $n, '{y}' => (string) $by]);
-    $s['rc_date'] = date('Y-m-d');
+    $s['rc_date'] = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($opt['date'] ?? '')) ? (string) $opt['date'] : date('Y-m-d');
+    foreach (['pos' => 'rc_pos', 'item' => 'rc_item'] as $k => $f) {
+        if (trim((string) ($opt[$k] ?? '')) !== '') {
+            $s[$f] = mb_substr(trim(str_replace("\r", '', (string) $opt[$k])), 0, 500);
+        }
+    }
+    if (!empty($opt['hide'])) {
+        $s['rc_hide'] = '1';
+    }
     $s['done_by'] = (int) (me()['id'] ?? 0);
     $s['done_at'] = date('Y-m-d H:i:s');
     if ($signPid > 0 && isset(personnel_options()[$signPid])) {
@@ -940,7 +1121,9 @@ function slip_approve(string $id, int $signPid = 0): string
             'ref' => 'slip:'.$id, 'by' => $s['done_by']], JSON_UNESCAPED_UNICODE));
     }
     slip_put($id, $s);
-    slip_receipt_mail($id);
+    if ($opt['mail'] ?? true) {
+        slip_receipt_mail($id);
+    }
     return '';
 }
 
@@ -1052,9 +1235,12 @@ function rc_html(array $s): string
     } else {
         $items = '<tr><td class="c">1</td><td>'.h((string) ($s['title'] ?? '')).'</td><td class="r">'.money($sum).'</td></tr>';
     }
+    if (($s['rc_item'] ?? '') !== '') {   // รายการที่แก้ตอนออกใบเสร็จ
+        $items = '<tr><td class="c">1</td><td>'.nl2br(h((string) $s['rc_item'])).'</td><td class="r">'.money($sum).'</td></tr>';
+    }
     $who = (int) ($s['rc_sign'] ?? 0) ?: (int) ($s['done_by'] ?? 0);
     $wname = $who ? (string) (personnel_options()[$who] ?? q1('SELECT `name` FROM {user} WHERE `id`=?', [$who])['name'] ?? '') : '';
-    $sig = $who ? sign_center(person_sign_url($who), 46, '-8px', 200) : '';
+    $sig = $who && ($s['rc_hide'] ?? '') === '' ? sign_center(person_sign_url($who), 46, '-8px', 200) : '';
     return '<div class="rh"><img src="'.h(rpt_logo()).'" alt=""/><div class="o"><b>'.h($org[0] ?? cfg('school_name', '')).'</b><br>'.implode('<br>', array_map('h', array_slice($org, 1)))
         .($c['tel'] !== '' ? '<br>โทร. '.h($c['tel']) : '').'</div><div class="t">ใบเสร็จรับเงิน</div></div>'
         .'<div class="ri"><div>ได้รับเงินจาก <b>'.h($name).'</b>'.($detail !== '' ? '<br>'.nl2br(h($detail)) : '').'</div><div class="n">เลขที่ <b>'.h((string) $s['rc_no']).'</b><br>วันที่ '.th_date((string) $s['rc_date'], ' ').'</div></div>'
@@ -1062,7 +1248,7 @@ function rc_html(array $s): string
         .'<tr><td colspan="2" class="c">('.sb_bahttext($sum).')</td><td class="r"><b>'.money($sum).'</b></td></tr></table>'
         .'<div style="margin-top:8pt">ชำระโดย โอนเงินผ่าน QR พร้อมเพย์'.(($s['paid_at'] ?? '') !== '' ? ' เมื่อ '.th_date(substr((string) $s['paid_at'], 0, 10), ' ').' เวลา '.h(substr((string) $s['paid_at'], 11, 5)).' น.' : '')
         .' — ตรวจสอบหลักฐานการชำระเงินแล้ว'.(($s['voided'] ?? '') === '' ? ' <span class="paid" style="margin-left:10pt">ชำระแล้ว</span>' : '').'</div>'
-        .'<div class="sg"><div>ลงชื่อ <span class="sgl">........................................'.$sig.'</span> ผู้รับเงิน<br>('.($wname !== '' ? h($wname) : str_repeat('&nbsp;', 30)).')<br>ฝ่ายการเงิน</div></div>'
+        .'<div class="sg"><div>ลงชื่อ <span class="sgl">........................................'.$sig.'</span> ผู้รับเงิน<br>('.($wname !== '' ? h($wname) : str_repeat('&nbsp;', 30)).')<br>'.nl2br(h((string) ($s['rc_pos'] ?? '') !== '' ? (string) $s['rc_pos'] : 'ฝ่ายการเงิน')).'</div></div>'
         .'<div style="margin-top:14pt;font-size:13pt;color:#555">ใบเสร็จนี้ออกโดยระบบสารสนเทศเมื่อฝ่ายการเงินตรวจสอบหลักฐานการชำระเงินแล้ว</div>'
         .(($s['voided'] ?? '') !== '' ? '<div style="position:relative;height:0"><div style="position:absolute;left:50%;bottom:6cm;transform:translateX(-50%) rotate(-18deg);border:4px solid #C00;color:#C00;font-size:44pt;font-weight:bold;padding:2pt 22pt;opacity:.75;white-space:nowrap">ยกเลิก</div></div>'
             .'<div style="color:#C00;font-weight:bold;margin-top:6pt">รายการนี้ถูกยกเลิกเมื่อ '.th_date(substr((string) $s['voided'], 0, 10), ' ').' (ยืนยันทั้งสองฝ่าย)</div>' : '');
@@ -1122,7 +1308,8 @@ function adm_slip_View(bool $post)
             slip_receipt_mail($id);
             redirect(a_url('slip', '&func=View&id='.rawurlencode($id)));
         }
-        $err = $act === 'approve' ? slip_approve($id, (int) ($_POST['sign_pid'] ?? 0)) : ($act === 'reject' ? slip_reject($id, (string) ($_POST['reason'] ?? '')) : 'คำสั่งไม่ถูกต้อง');
+        $err = $act === 'approve' ? slip_approve($id, (int) ($_POST['r_pid'] ?? 0), ['pos' => (string) ($_POST['r_pos'] ?? ''), 'hide' => !empty($_POST['r_hide']),
+            'date' => (string) ($_POST['rc_date'] ?? ''), 'item' => (string) ($_POST['rc_item'] ?? ''), 'mail' => !empty($_POST['rc_mail'])]) : ($act === 'reject' ? slip_reject($id, (string) ($_POST['reason'] ?? '')) : 'คำสั่งไม่ถูกต้อง');
         if ($err === '') {
             redirect(a_url('slip', '&func=View&id='.rawurlencode($id).'&msg=saved'));
         }
@@ -1141,7 +1328,7 @@ function adm_slip_View(bool $post)
             .'<form method="post" action="'.h(a_url('slip', '&func=View&id='.rawurlencode($id))).'" style="display:inline;margin-left:8px"><button type="submit" name="act" value="mail" class="general radius" style="height:24px" onclick="return confirm(\'ส่งอีเมลแจ้งใบเสร็จให้ผู้ชำระ?\')">'.(is_array($s['mailed'] ?? null) ? 'ส่งอีเมลอีกครั้ง' : 'ส่งอีเมลใบเสร็จ').'</button></form>') : '').'</table>';
     $act = ($s['status'] ?? '') === 'pending' ? '<form method="post" action="'.h(a_url('slip', '&func=View&id='.rawurlencode($id))).'" style="margin-top:14px;padding:12px;border:1px dashed #33cc99;border-radius:4px;background:#FCFCFC">'
         .'<div style="margin-bottom:8px;font-size:13px">ตรวจสอบให้ตรงกัน: ยอดเงิน, ชื่อผู้รับเงินปลายทาง, วันเวลาโอน และเลขอ้างอิงในแอปธนาคารของโรงเรียน ก่อนอนุมัติ</div>'
-        .'<div style="margin-bottom:10px;font-size:13px">ผู้ลงนามในใบเสร็จ (ผู้รับเงิน) '.sign_pick('sign_pid', isset(personnel_options()[(int) (me()['id'] ?? 0)]) ? (int) me()['id'] : (int) (json_decode((string) md_get('cfg', 'auto_sign'), true)['pid'] ?? 0), 'ผู้กดอนุมัติ ('.(string) (me()['name'] ?? '').')', 'class="general radius grayborder" style="height:26px;max-width:420px"').'</div>'
+        .slip_rc_fields($s)
         .'<button type="submit" name="act" value="approve" style="padding:6px 18px;background:#1E8449;color:#fff;border:0;border-radius:4px;font-size:14px;cursor:pointer" onclick="return confirm(\'ยืนยันอนุมัติสลิปนี้และออกใบเสร็จ?\')">✓ อนุมัติ และออกใบเสร็จ</button>'
         .' &nbsp; หรือ ไม่ผ่าน เพราะ <input type="text" name="reason" class="general radius grayborder" style="width:280px;height:26px" placeholder="เช่น ยอดเงินไม่ตรง / สลิปไม่ชัด"/>'
         .' <button type="submit" name="act" value="reject" style="padding:6px 14px;background:#C0392B;color:#fff;border:0;border-radius:4px;font-size:14px;cursor:pointer">✗ ไม่ผ่าน</button></form>' : '';
@@ -1310,6 +1497,10 @@ function adm_bill(bool $post)
     }
     $verr = '';
     $bmsg = '';
+    if (isset($_GET['issued'], $_GET['note']) && !$post) {
+        [$bn, $bd] = [(string) $_GET['note'], preg_replace('/\D/', '', (string) $_GET['issued'])];
+        $bmsg = msg_box(h((string) $bn).((string) $bd !== '' ? ' — <a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode((string) $bd))).'" target="_blank">ดู / พิมพ์ใบแจ้งหนี้</a>' : ''));
+    }
     if ($post && isset($_POST['bill_act'])) {
         $bid = (string) ($_POST['id'] ?? '');
         if ($_POST['bill_act'] === 'make') {
@@ -1373,12 +1564,6 @@ function adm_bill(bool $post)
         : '<div style="width:983px;box-sizing:border-box;margin:0 auto 10px;text-align:left;padding:8px 14px;border-left:5px solid #1E8449;background:#EAFAF1;border-radius:4px;font-size:13px;color:#1E8449"><i class="fa fa-check-circle"></i> รายการรอชำระทุกรายการสร้างเอกสารและส่งอีเมลแจ้งผู้สมัครแล้ว</div>';
     $mc = mail_cfg();
     $mailNote = $mc['host'] === '' ? '<div style="width:983px;margin:0 auto 8px;text-align:left;font-size:12px;color:#B9770E">ยังไม่ได้ตั้งค่าอีเมล — ปุ่ม "ส่งแจ้งเตือน" จะแจ้งเตือนในหน้าผู้สมัครได้ แต่ยังส่งอีเมลไม่ได้ <a href="'.h(a_url('mail_cfg')).'">ตั้งค่าอีเมลส่งเอกสาร</a></div>' : '';
-    // เลือกผู้ลงนามก่อนกด "สร้างเอกสารอัตโนมัติ" / "ส่งแจ้งเตือน" (ค่าเริ่มต้น = ตั้งค่าผู้ลงนามเอกสารอัตโนมัติ)
-    $as = auto_sign();
-    $mailNote .= '<div style="width:983px;box-sizing:border-box;margin:0 auto 8px;text-align:left;font-size:13px;padding:8px 12px;border:1px solid #d6e4ee;border-radius:6px;background:#fbfdff">'
-        .'<b>ผู้ลงนามในเอกสารที่จะออกอัตโนมัติ</b> '.sign_pick('auto_pick', 0, 'ตามค่าเริ่มต้น: '.$as['sign_name'].' ('.str_replace("\n", ' ', $as['sign_pos']).')', 'id="autoSignPick" class="general radius grayborder" style="height:26px;max-width:420px"')
-        .' <span class="gray_12">ใช้กับปุ่ม "สร้างเอกสารอัตโนมัติ" และ "ส่งแจ้งเตือน" (ใบแจ้งหนี้ที่ยังไม่ได้สร้าง) — ค่าเริ่มต้นแก้ได้ที่ <a href="'.h(a_url('auto_sign')).'">ตั้งค่าผู้ลงนามเอกสารอัตโนมัติ</a></span></div>'
-        .'<script>document.addEventListener("submit",function(e){var h=e.target.querySelector&&e.target.querySelector(".bsign"),p=document.getElementById("autoSignPick");if(h&&p)h.value=p.value;},true);</script>';
     return ['ยอดที่ต้องชำระ', $bmsg.$banner.$mailNote.($verr !== '' ? msg_box(h($verr), false) : '').$filter.list_table('ยอดที่ต้องชำระของผู้สมัคร/ผู้ซื้อบริการ', [['#', ' style="width:30px"'], 'ผู้สมัคร', 'รายการ', 'กำหนดชำระ', 'ยอดเงิน', 'สถานะ', ['', ' style="width:110px"']], $rows,
         $i.' รายการ รวม '.money($sum).' บาท', btn('กำหนดยอดที่ต้องชำระ', a_url('bill', '&func=Edit'), 'add')), head_btn('เพิ่ม', a_url('bill', '&func=Edit'), 'add')];
 }
@@ -1409,8 +1594,9 @@ function bill_doc_cell(string $id, array $b): string
         .($nd['mail'] ? '<span style="display:inline-block;background:#B9770E;color:#fff;border-radius:8px;padding:0 6px;font-size:10px;margin:1px">ยังไม่ส่งอีเมล</span>' : '');
     $o = ($warn !== '' ? '<div>'.$warn.'</div>' : '').'<div style="margin-top:3px">'.($has ? '<a href="'.h(a_url('sb_letter', '&func=Print&id='.rawurlencode($doc))).'" target="_blank" style="font-size:11px">ใบแจ้งหนี้</a>' : '');
     if (($b['status'] ?? '') === 'unpaid') {
-        $o .= ($has ? '' : $f('make', 'สร้างเอกสารอัตโนมัติ', '#1F618D'))
-            .$f('notify', 'ส่งแจ้งเตือน', '#1E8449', 'ส่งการแจ้งเตือนและอีเมลใบแจ้งหนี้ไปยังผู้สมัคร?'.($has ? '' : ' (ระบบจะสร้างใบแจ้งหนี้ให้ก่อน)'));
+        // เปิดหน้ากรอก/ตรวจรายละเอียดก่อนสร้างหรือส่ง
+        $lk = fn($mode, $label, $col) => '<a href="'.h(a_url('bill', '&func=Issue&id='.rawurlencode($id).'&mode='.$mode)).'" style="display:inline-block;font-size:11px;padding:1px 6px;margin:2px 1px;border:1px solid #bbb;border-radius:3px;background:#f6f6f6;color:'.$col.';text-decoration:none">'.$label.'</a>';
+        $o .= ($has ? '' : $lk('make', 'สร้างเอกสารอัตโนมัติ', '#1F618D')).$lk('notify', 'ส่งแจ้งเตือน', '#1E8449');
     }
     $n = (array) ($b['notified'] ?? []);
     if ($n) {

@@ -47,6 +47,35 @@ function st_cfg(string $k, string $default = '1'): string
     return $v === null ? $default : (string) $v;
 }
 
+/** การดูผลการเรียน (เกรด) ในหน้านักเรียน: cfg grade_view = open (ค่าเริ่มต้น) / closed / time + grade_open_at, grade_close_at (ปปปป-ดด-วว ชช:นน เวลาไทย)
+ * คืน [เปิดให้ดูหรือไม่, ข้อความแจ้งเมื่อยังไม่เปิด] — เปิดอยู่ยังแสดงเฉพาะรายวิชาที่ได้รับอนุมัติผลการเรียนแล้ว */
+function st_grade_view(): array
+{
+    static $r = null;
+    if ($r !== null) {
+        return $r;
+    }
+    $mode = st_cfg('grade_view', 'open');
+    if ($mode === 'closed') {
+        return $r = [false, 'ยังไม่เปิดให้ดูผลการเรียน (เกรด)'];
+    }
+    if ($mode === 'time') {
+        $tz = new \DateTimeZone('Asia/Bangkok');
+        $now = new \DateTime('now', $tz);
+        $at = fn(string $k) => ($v = trim(st_cfg($k, ''))) !== '' ? \DateTime::createFromFormat('Y-m-d H:i', $v, $tz) ?: null : null;
+        $o = $at('grade_open_at');
+        $c = $at('grade_close_at');
+        $fmt = fn(\DateTime $d) => th_date($d->format('Y-m-d'), ' ').' เวลา '.$d->format('H:i').' น.';
+        if ($o && $now < $o) {
+            return $r = [false, 'เปิดให้ดูผลการเรียน (เกรด) ตั้งแต่ '.$fmt($o).($c ? ' ถึง '.$fmt($c) : '')];
+        }
+        if ($c && $now >= $c) {
+            return $r = [false, 'ปิดการดูผลการเรียน (เกรด) แล้ว เมื่อ '.$fmt($c)];
+        }
+    }
+    return $r = [true, ''];
+}
+
 const EN_TITLES = ['Mr.' => 'Mr.', 'Master' => 'Master', 'Miss' => 'Miss', 'Mrs.' => 'Mrs.', 'Ms.' => 'Ms.'];
 const CHAR_ITEMS = ['รักชาติ ศาสน์ กษัตริย์', 'ซื่อสัตย์ สุจริต', 'มีวินัย', 'ใฝ่เรียนรู้', 'อยู่อย่างพอเพียง', 'มุ่งมั่นในการทำงาน', 'รักความเป็นไทย', 'มีจิตสาธารณะ', 'ความกตัญญู'];
 const EVAL_SCALE = ['5' => 'มากที่สุด', '4' => 'มาก', '3' => 'ปานกลาง', '2' => 'น้อย', '1' => 'น้อยที่สุด'];
@@ -193,6 +222,13 @@ function adm_stu_settings(bool $post)
             md_set('cfg', $k, '', '', !empty($_POST['c'][$k]) ? '1' : '0');
         }
         md_set('cfg', 'cust_signup', '', '', !empty($_POST['c']['cust_signup']) ? '1' : '0');
+        // การดูผลการเรียน (เกรด) ของนักเรียน
+        $gv = (string) ($_POST['grade_view'] ?? 'open');
+        md_set('cfg', 'grade_view', '', '', in_array($gv, ['open', 'closed', 'time'], true) ? $gv : 'open');
+        foreach (['grade_open_at', 'grade_close_at'] as $k) {
+            $v = str_replace('T', ' ', trim((string) ($_POST[$k] ?? '')));
+            md_set('cfg', $k, '', '', preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $v) ? $v : null);
+        }
         $cm = trim(str_replace("\r", '', (string) ($_POST['close_msg'] ?? '')));
         md_set('cfg', 'close_msg', '', '', $cm !== '' ? mb_substr($cm, 0, 600) : null);
         admin_done('stu_settings');
@@ -217,7 +253,18 @@ function adm_stu_settings(bool $post)
         .$cl('cust_signup', 'แสดงปุ่ม "สมัครใช้บริการ" ที่หน้าเข้าสู่ระบบ', cust_signup_open())
         .'<div class="gray_12" style="margin:6px 0 3px">ข้อความแจ้งในหน้าปิดปรับปรุง (เว้นว่าง = ข้อความมาตรฐาน)</div><textarea name="close_msg" class="general radius grayborder" style="width:640px;height:70px" maxlength="600" placeholder="ขออภัยในความไม่สะดวก ระบบจะเปิดให้ใช้งานอีกครั้งเร็ว ๆ นี้">'.h((string) md_get('cfg', 'close_msg')).'</textarea>'
         .'<div class="gray_12" style="margin-top:3px">ปิดทั้งสองหน้า = หน้าเข้าสู่ระบบ /student/ ทั้งหน้าจะขึ้น "กำลังปรับปรุงระบบ" · ปิดหน้าเดียว = หน้าเข้าสู่ระบบยังเปิด แต่บัญชีประเภทที่ปิดเข้าใช้ไม่ได้</div>';
-    return saved_msg().admin_form('เปิด/ปิดเมนูและการประเมินของระบบนักเรียน', a_url('stu_settings'), [['ปิดปรับปรุงหน้าระบบ', $close, false], ['เมนูที่แสดงในระบบนักเรียน', $menus, false], ['การเปิดรับข้อมูล', $fl, false]], a_url('stu_portal'));
+    $gvm = st_cfg('grade_view', 'open');
+    $dt = fn($k) => '<input type="datetime-local" name="'.$k.'" value="'.h(str_replace(' ', 'T', st_cfg($k, ''))).'" class="general radius grayborder" style="height:26px" onfocus="document.getElementById(\'gv_time\').checked=true"/>';
+    $rb = fn($v, $l) => '<label style="display:block;padding:3px 0"><input type="radio" name="grade_view" value="'.$v.'"'.($v === 'time' ? ' id="gv_time"' : '').($gvm === $v ? ' checked' : '').'/> '.$l.'</label>';
+    [$gOpen, $gNote] = st_grade_view();
+    $gview = $rb('open', '<b style="color:#1E8449">เปิด</b> — นักเรียนดูเกรดได้ตลอด (แสดงเฉพาะรายวิชาที่ได้รับอนุมัติผลการเรียนแล้ว)')
+        .$rb('closed', '<b style="color:#C0392B">ปิด</b> — นักเรียนดูเกรด / ผลการประเมินกิจกรรม / GPA ไม่ได้ทุกภาคเรียน')
+        .$rb('time', '<b style="color:#1F618D">ตั้งเวลาเปิด-ปิด</b>')
+        .'<div style="padding:2px 0 4px 22px">เปิดตั้งแต่ '.$dt('grade_open_at').' &nbsp; ถึง '.$dt('grade_close_at').'</div>'
+        .'<div class="gray_12" style="padding-left:22px">เว้นว่างช่องใดช่องหนึ่งได้: ไม่ใส่วันเปิด = เปิดทันที, ไม่ใส่วันปิด = เปิดต่อไปเรื่อย ๆ (เวลาประเทศไทย)</div>'
+        .'<div style="margin-top:6px">สถานะตอนนี้: '.($gOpen ? '<b style="color:#1E8449">นักเรียนดูเกรดได้</b>' : '<b style="color:#C0392B">นักเรียนดูเกรดไม่ได้</b> — '.h($gNote)).'</div>'
+        .'<div class="gray_12" style="margin-top:3px">มีผลเฉพาะหน้านักเรียน — ครู/วิชาการยังพิมพ์ ปพ.6 และใบรายงานผลการเรียนได้ตามปกติ</div>';
+    return saved_msg().admin_form('เปิด/ปิดเมนูและการประเมินของระบบนักเรียน', a_url('stu_settings'), [['ปิดปรับปรุงหน้าระบบ', $close, false], ['การดูผลการเรียน (เกรด)', $gview, false], ['เมนูที่แสดงในระบบนักเรียน', $menus, false], ['การเปิดรับข้อมูล', $fl, false]], a_url('stu_portal'));
 }
 
 function adm_stu_evalq(bool $post)

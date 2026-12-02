@@ -352,6 +352,7 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
         $full = array_sum(array_column($parts, 1));
         $got = array_filter(array_column($parts, 2), fn($v) => $v !== null);
         $approved = $past || md_get('approved', (int) $c['id']) !== null;
+        $showGrade = $approved && st_grade_view()[0];   // แอดมินปิด/ตั้งเวลาการดูเกรด
         // ครูยังไม่กดยืนยันผลการเรียน: ไม่แสดงคะแนนที่ได้ (แสดงเป็นขีด) จนกว่าจะยืนยัน/อนุมัติ
         if (!$approved && !st_confirmed($c)) {
             $got = [];
@@ -359,7 +360,7 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
         }
         $id = 'mc'.(int) $c['id'];
         $rows .= '<tr><td>'.h($c['course_code']).'</td><td>'.h($c['course_name']).'</td><td>'.h($ttT[(string) $c['course_code']] ?? (st_full_teacher('', (int) ($c['teacher_id'] ?? 0)) ?: $tname((string) ($c['teacher'] ?? '')))).'</td>'
-            .'<td class="c">'.st_n($full ?: null).'</td><td class="c">'.($got ? st_n(array_sum($got)) : '-').'</td><td class="c"><b>'.($approved && $c['grade'] !== '' ? h($c['grade']) : '-').'</b></td>'
+            .'<td class="c">'.st_n($full ?: null).'</td><td class="c">'.($got ? st_n(array_sum($got)) : '-').'</td><td class="c"><b>'.($showGrade && $c['grade'] !== '' ? h($c['grade']) : '-').'</b></td>'
             .'<td class="c"><button type="button" class="btn ok sm" data-mo="'.$id.'" title="รายละเอียดคะแนน"><i class="fa fa-file-text"></i></button></td></tr>';
         $pr = '';
         foreach ($parts as [$l, $f, $g]) {
@@ -378,7 +379,7 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
             $need = $full ? (float) ceil($full * 0.8 * 10) / 10 : null;
             $hr = $hrs[(int) $c['gid']] ?? null;
             $approved = $past || md_get('approved', (int) $c['id']) !== null;
-            $res = $approved ? (string) ($c['grade'] ?? '') : '';
+            $res = $approved && st_grade_view()[0] ? (string) ($c['grade'] ?? '') : '';
             // แสดงชั่วโมง/ผลเมื่อครูกดส่ง (ยืนยัน) แล้ว หรืออนุมัติพร้อมผลการประเมินแล้ว
             $sent = md_get('ask', (int) $c['id']) !== null || md_get('ask', (int) $c['id'], (int) ($c['groom'] ?? 0)) !== null;
             if (!$past && !$sent && $res === '') {
@@ -393,7 +394,7 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
     }
     $main = $rows !== '' ? '<div class="tbw"><table class="tb st sm"><tr class="cap"><th colspan="7">ภาคเรียนที่ '.$t.' ปีการศึกษา '.$y.'<br>รหัส '.h($S['student_id']).' '.h($S['name']).'</th></tr>'
         .'<tr><th>รหัสวิชา</th><th>ชื่อวิชา</th><th>ผู้สอน</th><th>คะแนนเต็ม</th><th>คะแนนที่ได้</th><th>เกรด</th><th>รายละเอียด</th></tr>'.$rows.'</table></div>'
-        .'<p class="mut" style="font-size:13px;margin:10px 0 0">ผลการเรียน (เกรด) จะแสดงเมื่อรายวิชาได้รับการอนุมัติผลการเรียนแล้ว</p>' : '';
+        .'<p class="mut" style="font-size:13px;margin:10px 0 0">'.(st_grade_view()[0] ? 'ผลการเรียน (เกรด) จะแสดงเมื่อรายวิชาได้รับการอนุมัติผลการเรียนแล้ว' : '<b style="color:#C0392B">'.h(st_grade_view()[1]).'</b>').'</p>' : '';
     $act = $arows !== '' ? '<div class="tbw" style="margin-top:22px"><table class="tb st sm"><tr class="cap"><th colspan="7">กิจกรรมพัฒนาผู้เรียน ภาคเรียนที่ '.$t.' ปีการศึกษา '.$y.'</th></tr>'
         .'<tr><th>รหัส</th><th>กิจกรรม</th><th>ผู้รับผิดชอบ</th><th>เวลาที่กำหนด<br>(ชั่วโมง)</th><th>เกณฑ์ผ่าน<br>(ชั่วโมง)</th><th>เข้าร่วม<br>(ชั่วโมง)</th><th>ผลการประเมิน</th></tr>'.$arows.'</table></div>'
         .'<p class="mut" style="font-size:13px;margin:10px 0 0">กิจกรรมพัฒนาผู้เรียนไม่มีคะแนน ประเมินจากเวลาเข้าร่วม: เข้าร่วมร้อยละ 80 ของเวลาที่กำหนดขึ้นไป และผ่านการปฏิบัติกิจกรรม = <b style="color:#008800">ผ</b> (ผ่าน) ไม่ถึงเกณฑ์ = <b style="color:#CC0000">มผ</b> (ไม่ผ่าน) — ผลการประเมินแสดงเมื่อได้รับการอนุมัติแล้ว</p>' : '';
@@ -402,6 +403,10 @@ function st_subject_term(array $S, int $y, int $t, bool $past): string
 
 function st_gpa(array $S, bool $post): string
 {
+    [$gOpen, $gNote] = st_grade_view();
+    if (!$gOpen) {   // แอดมินปิด/ตั้งเวลาการดูเกรด
+        return '<div class="msg no"><i class="fa fa-lock"></i> '.h($gNote).'</div>';
+    }
     $by = [];
     foreach (student_grades((int) $S['id']) as $g) {
         $by[$g['year'].'/'.$g['term']][] = $g;

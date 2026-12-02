@@ -605,6 +605,53 @@ function mail_send(string $to, string $subject, string $html, array $files = [])
     }
 }
 
+/* ---------------------------------------------------------------- ผู้ลงนามในเอกสารที่ระบบออกอัตโนมัติ (ใบแจ้งหนี้) md cfg auto_sign = {pid, pos, hide} */
+
+/** ผู้ลงนามของเอกสารอัตโนมัติ: ['sign_name', 'sign_pos', 'sign_pid', 'sign_hide'] (ไม่ได้ตั้งค่า = ผู้ลงนามเริ่มต้นของงานสารบรรณ) */
+function auto_sign(): array
+{
+    $a = json_decode((string) md_get('cfg', 'auto_sign'), true) ?: [];
+    $sb = sb_cfg();
+    $pid = (int) ($a['pid'] ?? 0);
+    $name = $pid ? (string) (personnel_options()[$pid] ?? '') : '';
+    if ($name === '') {
+        $name = (string) $sb['sign_name'];
+        $pid = person_id_by_name($name);
+    }
+    $pos = trim((string) ($a['pos'] ?? '')) !== '' ? (string) $a['pos'] : (string) $sb['sign_pos'];
+    return ['sign_name' => $name, 'sign_pos' => $pos, 'sign_pid' => $pid, 'sign_hide' => !empty($a['hide']) ? '1' : ''];
+}
+
+/** หน้าตั้งค่าผู้ลงนามเอกสารอัตโนมัติ */
+function adm_auto_sign(bool $post)
+{
+    if ($post) {
+        $pid = (int) ($_POST['pid'] ?? 0);
+        md_set('cfg', 'auto_sign', '', '', json_encode(['pid' => isset(personnel_options()[$pid]) ? $pid : 0, 'pos' => mb_substr(trim(str_replace("\r", '', (string) ($_POST['pos'] ?? ''))), 0, 300), 'hide' => !empty($_POST['hide']) ? 1 : 0], JSON_UNESCAPED_UNICODE));
+        admin_done('auto_sign');
+    }
+    $a = json_decode((string) md_get('cfg', 'auto_sign'), true) ?: [];
+    $sb = sb_cfg();
+    $opts = ['0' => '- ผู้ลงนามเริ่มต้นของงานสารบรรณ ('.$sb['sign_name'].') -'];
+    foreach (personnel_options() as $id => $n) {
+        $opts[$id] = $n.(person_sign_url((int) $id) !== '' ? '  ✓ มีลายเซ็น' : '  (ยังไม่มีลายเซ็น)');
+    }
+    $cur = auto_sign();
+    $img = $cur['sign_pid'] ? person_sign_url((int) $cur['sign_pid']) : '';
+    $rows = [
+        ['ผู้ลงนาม', sel('pid', $opts, (string) (int) ($a['pid'] ?? 0), 'style="height:26px;max-width:520px"')
+            .'<div class="gray_12" style="font-size:11px;margin-top:2px">ลายเซ็นใช้ไฟล์ที่อัปโหลดไว้ที่เมนู "กำหนดข้อมูลบุคลากร" ของผู้ลงนาม</div>', false],
+        ['ตำแหน่งใต้ลายเซ็น', '<textarea name="pos" class="general radius grayborder" style="width:420px;height:52px" placeholder="'.h((string) $sb['sign_pos']).'">'.h((string) ($a['pos'] ?? '')).'</textarea>'
+            .'<div class="gray_12" style="font-size:11px;margin-top:2px">เว้นว่าง = '.h(str_replace("\n", ' / ', (string) $sb['sign_pos'])).' (พิมพ์ได้หลายบรรทัด)</div>', false],
+        ['ลายเซ็น', '<label><input type="checkbox" name="hide" value="1"'.(!empty($a['hide']) ? ' checked' : '').' style="width:auto;height:auto;vertical-align:-2px"/> ไม่แสดงลายเซ็น (เว้นที่ให้เซ็นมือ)</label>', false],
+        ['ตัวอย่างที่จะใช้', '<div style="display:inline-block;text-align:center;min-width:260px;padding:6px 14px;border:1px dashed #bbb;border-radius:6px;background:#fff">'
+            .($img !== '' && $cur['sign_hide'] === '' ? '<img src="'.h($img).'" style="height:56px;max-width:240px"/>' : '<div style="height:56px;line-height:56px;color:#999">'.($cur['sign_hide'] !== '' ? '(ไม่แสดงลายเซ็น)' : '(ผู้ลงนามยังไม่มีลายเซ็น)').'</div>')
+            .'<div>('.h($cur['sign_name']).')</div><div>'.nl2br(h($cur['sign_pos'])).'</div></div>', false],
+    ];
+    return ['ตั้งค่าผู้ลงนามเอกสารอัตโนมัติ', '<div style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">ใช้กับเอกสารที่ระบบสร้างอัตโนมัติ (ใบแจ้งหนี้จากปุ่ม "สร้างเอกสารอัตโนมัติ" / "ส่งแจ้งเตือน") ที่ออกหลังจากบันทึก — เอกสารที่สร้างไปแล้วแก้ผู้ลงนามได้ที่หน้าแก้ไขเอกสารฉบับนั้น</div>'
+        .admin_form('ผู้ลงนามในเอกสารอัตโนมัติ', a_url('auto_sign'), $rows, a_url('bill'))];
+}
+
 /** หน้าตั้งค่าอีเมลส่งเอกสาร */
 function adm_mail_cfg(bool $post)
 {
@@ -669,7 +716,7 @@ function bill_make_invoice(string $billId): array
         'title' => (string) $b['title'], 'to' => cust_label($c), 'q_cust' => trim(trim((string) ($c['address'] ?? ''))."\n".$tax), 'q_vendor' => sb_quote_school(), 'q_issuer' => 'school',
         'q_items' => [[(string) $b['title'], '1', 'รายการ', (string) round((float) $b['amount'], 2)]], 'q_vat' => 'none', 'q_plans' => [],
         'inv_cust' => (string) $b['cid'], 'inv_due' => (string) ($b['due'] ?? ''), 'inv_pay' => sb_invoice_pay_default(), 'inv_qr' => pay_cfg()['promptpay'] !== '' ? '1' : '',
-        'inv_bill' => $billId, 'body' => AUTO_DOC_NOTE, 'sign_name' => $cfg['sign_name'], 'sign_pos' => $cfg['sign_pos'], 'sign_pid' => person_id_by_name((string) $cfg['sign_name']), 'sign_hide' => '',
+        'inv_bill' => $billId, 'body' => AUTO_DOC_NOTE] + auto_sign() + [
         'by' => $by, 'created_by' => (int) (me()['id'] ?? 0), 'auto' => '1'];
     $docId = (string) round(microtime(true) * 1000);
     md_set('sb_doc', $docId, (string) $by, '', json_encode($d, JSON_UNESCAPED_UNICODE));

@@ -562,19 +562,23 @@ function ppd_pp1(array $s, array $o): array
     $oy = $T + 70.6;
     $onetLv = $band === 's' ? 'มัธยมศึกษาปีที่ 6' : ($band === 'p' ? 'ประถมศึกษาปีที่ 6' : 'มัธยมศึกษาปีที่ 3');
     $b .= $ctr(10, 125.5, $oy + 0.6, 'ผลการทดสอบระดับชาติ').$tx(10.5, $oy + 6, 'O-NET ระดับชั้น'.$onetLv, 's13');
-    foreach ([['ภาษาไทย', 'สุขศึกษา ฯ'], ['คณิตศาสตร์', 'ศิลปะ'], ['วิทยาศาสตร์', 'การงานอาชีพ ฯ'], ['สังคมศึกษาฯ', 'ภาษาอังกฤษ']] as $i => [$s1, $s2]) {
+    $on = onet_get($sid);
+    $os = fn($k) => isset($on[$k]) && $on[$k] !== '' ? number_format((float) $on[$k], 2) : '';
+    foreach ([['ภาษาไทย', 'th', 'สุขศึกษา ฯ', 'he'], ['คณิตศาสตร์', 'ma', 'ศิลปะ', 'ar'], ['วิทยาศาสตร์', 'sc', 'การงานอาชีพ ฯ', 'ca'], ['สังคมศึกษาฯ', 'so', 'ภาษาอังกฤษ', 'en']] as $i => [$s1, $k1, $s2, $k2]) {
         $yy = $oy + 11.8 + $i * 5.6;
-        $b .= $tx(10.5, $yy, $s1, 's12').$tx(28, $yy, 'คะแนนเต็ม', 's12').$tx(48, $yy, '100', 's12').$tx(54, $yy, 'ได้', 's12').$ul(59, $yy - 0.6, 10, '', 's12')
-            .$tx(72, $yy, $s2, 's12').$tx(97, $yy, 'คะแนนเต็ม', 's12').$tx(117, $yy, '100', 's12').$tx(123, $yy, 'ได้', 's12').$ul(127.5, $yy - 0.6, 7.5, '', 's12');
+        $b .= $tx(10.5, $yy, $s1, 's12').$tx(28, $yy, 'คะแนนเต็ม', 's12').$tx(48, $yy, '100', 's12').$tx(54, $yy, 'ได้', 's12').$ul(59, $yy - 0.6, 10, $os($k1), 's12')
+            .$tx(72, $yy, $s2, 's12').$tx(97, $yy, 'คะแนนเต็ม', 's12').$tx(117, $yy, '100', 's12').$tx(123, $yy, 'ได้', 's12').$ul(127.5, $yy - 0.6, 8.5, $os($k2), 's12');
     }
     $b .= '<div class="hl" style="left:10mm;top:'.($oy + 33.6).'mm;width:125.5mm"></div>';
     // สัดส่วนผลการเรียนและผลการทดสอบระดับชาติ
     $py = $oy + 33.6;
     $g80 = $gpax === null ? null : round($gpax * 0.8, 2);
+    $o20 = onet_part($on);
+    $o20 = $o20 === null ? 0.0 : round($o20 * 0.2, 2);
     $b .= $ctr(10, 125.5, $py + 0.4, 'สัดส่วนผลการเรียนและผลการทดสอบระดับชาติ')
         .$tx(10.5, $py + 6, '1. ร้อยละ', 's12 bd').$tx(25, $py + 6, '80', 's12').$tx(32, $py + 6, 'ของผลการเรียนเฉลี่ยตลอดหลักสูตร', 's12 bd').$tx(100, $py + 6, '=', 's12').$ul(110, $py + 5.4, 17, $g80 === null ? '' : number_format($g80, 2), 's12')
-        .$tx(10.5, $py + 11.4, '2. ร้อยละ', 's12 bd').$tx(25, $py + 11.4, '20', 's12').$tx(32, $py + 11.4, 'ของผลการทดสอบทางการศึกษาระดับชาติขั้นพื้นฐาน', 's12 bd').$tx(100, $py + 11.4, '=', 's12').$ul(110, $py + 10.8, 17, $g80 === null ? '' : '0.00', 's12')
-        .$tx(10.5, $py + 16.8, '3. ผลการเรียนเฉลี่ยรวม', 's12 bd').$tx(100, $py + 16.8, '=', 's12').$ul(110, $py + 16.2, 17, $g80 === null ? '' : number_format($g80, 2), 's12')
+        .$tx(10.5, $py + 11.4, '2. ร้อยละ', 's12 bd').$tx(25, $py + 11.4, '20', 's12').$tx(32, $py + 11.4, 'ของผลการทดสอบทางการศึกษาระดับชาติขั้นพื้นฐาน', 's12 bd').$tx(100, $py + 11.4, '=', 's12').$ul(110, $py + 10.8, 17, $g80 === null && !$o20 ? '' : number_format($o20, 2), 's12')
+        .$tx(10.5, $py + 16.8, '3. ผลการเรียนเฉลี่ยรวม', 's12 bd').$tx(100, $py + 16.8, '=', 's12').$ul(110, $py + 16.2, 17, $g80 === null && !$o20 ? '' : number_format((float) $g80 + $o20, 2), 's12')
         .'<div class="hl" style="left:10mm;top:'.($py + 23.4).'mm;width:125.5mm"></div>';
     // เกณฑ์การประเมินของสถานศึกษา
     $ky = $py + 23.4;
@@ -866,4 +870,214 @@ function ppd_pp7(array $s): string
         .'<div class="sgs" style="margin-top:12mm;font-size:17pt">'.ppd_sign('นายทะเบียน', registrar_name(), person_sign_center(registrar_name(), 44, '-6px', 160))
         .ppd_sign('ผู้อำนวยการ'.$sc['name'], rpt_signer('ผู้อำนวยการ'), director_sign_center(48, '-6px', 170)).'</div>'
         .($valid ? '<div style="position:absolute;bottom:14mm;left:18mm;font-size:14pt">หมายเหตุ ใบรับรองฉบับนี้มีอายุ '.$valid.' วัน นับแต่วันที่ออก</div>' : '');
+}
+
+/* ================================================================ นำเข้าคะแนน O-NET
+ * md onet  r1=นักเรียน  value={"year":ปีการศึกษาที่สอบ, "th":..,"ma":..,"sc":..,"so":..,"he":..,"ar":..,"ca":..,"en":..}
+ * ใช้ใน ปพ.1 (ผลการทดสอบระดับชาติ / สัดส่วนร้อยละ 80 : 20)
+ */
+
+const ONET_SUBJ = ['th' => 'ภาษาไทย', 'ma' => 'คณิตศาสตร์', 'sc' => 'วิทยาศาสตร์', 'so' => 'สังคมศึกษาฯ', 'he' => 'สุขศึกษาฯ', 'ar' => 'ศิลปะ', 'ca' => 'การงานอาชีพฯ', 'en' => 'ภาษาอังกฤษ'];
+/** คำในหัวคอลัมน์ไฟล์ -> วิชา */
+const ONET_HEAD = ['th' => '/ไทย|thai/iu', 'ma' => '/คณิต|math/iu', 'sc' => '/วิทย|sci/iu', 'so' => '/สังคม|soc/iu', 'he' => '/สุขศึกษา|พลศึกษา|health/iu', 'ar' => '/ศิลป|art/iu', 'ca' => '/การงาน|อาชีพ|career/iu', 'en' => '/อังกฤษ|eng/iu'];
+
+function onet_get(int $sid): array
+{
+    return json_decode((string) md_get('onet', $sid), true) ?: [];
+}
+
+/** คะแนน 0-100 (ทศนิยม 2 ตำแหน่ง) / '' = ว่าง / null = ไม่ถูกต้อง */
+function onet_val(string $v): ?string
+{
+    $v = trim(str_replace([',', ' '], ['.', ''], $v));
+    if ($v === '' || $v === '-') {
+        return '';
+    }
+    return is_numeric($v) && (float) $v >= 0 && (float) $v <= 100 ? rtrim(rtrim(number_format((float) $v, 2, '.', ''), '0'), '.') : null;
+}
+
+function onet_save(int $sid, array $d): void
+{
+    $d = array_filter($d, fn($v) => $v !== '' && $v !== null);
+    md_set('onet', $sid, '', '', array_intersect_key($d, ONET_SUBJ) ? json_encode($d, JSON_UNESCAPED_UNICODE) : null);
+}
+
+/** ส่วนร้อยละ 20 ของ O-NET (เฉลี่ยร้อยละของวิชาที่มีคะแนน แปลงเป็นระดับ 4) หรือ null */
+function onet_part(array $o): ?float
+{
+    $v = array_map('floatval', array_filter(array_intersect_key($o, ONET_SUBJ), fn($x) => $x !== '' && $x !== null));
+    return $v ? array_sum($v) / count($v) * 4 / 100 : null;
+}
+
+function adm_onet(bool $post)
+{
+    $rooms = room_options();
+    $room = (int) ($_GET['room'] ?? 0);
+    $room = isset($rooms[$room]) ? $room : 0;
+    $act = (string) ($_GET['act'] ?? '');
+    $cy = cur_term()[0];
+
+    // ---------------------------------------------------------------- นำเข้าจากไฟล์ / วางจาก Excel (ทั้งโรงเรียน จับคู่ด้วยเลขประจำตัวนักเรียนหรือเลขประจำตัวประชาชน)
+    if ($post && $act === 'import') {
+        $text = (string) ($_POST['paste'] ?? '');
+        if (!empty($_FILES['file']['tmp_name']) && is_uploaded_file($_FILES['file']['tmp_name'])) {
+            $text = (string) file_get_contents($_FILES['file']['tmp_name']);
+        }
+        if (str_starts_with($text, "\xEF\xBB\xBF")) {
+            $text = substr($text, 3);
+        }
+        if (!mb_check_encoding($text, 'UTF-8')) {
+            $text = (string) @iconv('TIS-620', 'UTF-8//IGNORE', $text);
+        }
+        $text = str_replace(["\r\n", "\r"], "\n", $text);
+        $tab = substr_count($text, "\t") > substr_count($text, ',') / 4;
+        $year = (int) ($_POST['year'] ?? $cy) ?: $cy;
+        $byCode = [];
+        $byCard = [];
+        foreach (q('SELECT `id`, `student_id`, `id_card` FROM {student}') as $s) {
+            $byCode[trim((string) $s['student_id'])] = (int) $s['id'];
+            if (($c = preg_replace('/\D/', '', (string) $s['id_card'])) !== '') {
+                $byCard[$c] = (int) $s['id'];
+            }
+        }
+        $map = null;
+        $n = $miss = $bad = 0;
+        foreach (explode("\n", $text) as $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+            $r = array_map('trim', $tab ? explode("\t", $line) : str_getcsv($line));
+            // หัวคอลัมน์: หาตำแหน่งวิชาตามชื่อ
+            if ($map === null && preg_match('/ไทย|คณิต|วิทย|อังกฤษ|thai|math/iu', implode(' ', $r))) {
+                $map = [];
+                foreach ($r as $i => $hcell) {
+                    foreach (ONET_HEAD as $k => $re) {
+                        if (!isset($map[$k]) && preg_match($re, $hcell)) {
+                            $map[$k] = $i;
+                            continue 2;
+                        }
+                    }
+                }
+                continue;
+            }
+            // นักเรียน: ช่องแรกที่ตรงเลขประจำตัวนักเรียน หรือเลขประจำตัวประชาชน 13 หลัก
+            $sid = 0;
+            $idCol = -1;
+            foreach ($r as $i => $x) {
+                $d = preg_replace('/\D/', '', $x);
+                if (strlen($d) === 13 && isset($byCard[$d])) {
+                    [$sid, $idCol] = [$byCard[$d], $i];
+                    break;
+                }
+                if (isset($byCode[$x])) {
+                    [$sid, $idCol] = [$byCode[$x], $i];
+                    break;
+                }
+            }
+            if (!$sid) {
+                $miss++;
+                continue;
+            }
+            // ไม่มีหัวคอลัมน์: ถัดจากเลขประจำตัว เรียงตาม ไทย คณิต วิทย์ สังคม สุขศึกษา ศิลปะ การงาน อังกฤษ
+            $m = $map ?? array_combine(array_keys(ONET_SUBJ), range($idCol + 1, $idCol + count(ONET_SUBJ)));
+            $d = onet_get($sid);
+            $ok = false;
+            foreach ($m as $k => $i) {
+                $v = onet_val((string) ($r[$i] ?? ''));
+                if ($v === null) {
+                    $bad++;
+                } elseif ($v !== '') {
+                    $d[$k] = $v;
+                    $ok = true;
+                }
+            }
+            if ($ok) {
+                $d['year'] = $year;
+                onet_save($sid, $d);
+                $n++;
+            }
+        }
+        redirect(a_url('onet', ($room ? '&room='.$room : '').'&imp='.$n.'&miss='.$miss.'&bad='.$bad));
+    }
+
+    // ---------------------------------------------------------------- บันทึกรายห้อง
+    $studs = $room ? tt_room_students($room) : [];
+    if ($post && $act === 'save' && $room) {
+        $ids = array_map(fn($s) => (int) $s['id'], $studs);
+        $year = (int) ($_POST['year'] ?? $cy) ?: $cy;
+        $bad = 0;
+        foreach ((array) ($_POST['v'] ?? []) as $sid => $row) {
+            $sid = (int) $sid;
+            if (!in_array($sid, $ids, true)) {
+                continue;
+            }
+            $d = ['year' => $year];
+            foreach (array_keys(ONET_SUBJ) as $k) {
+                $v = onet_val((string) ($row[$k] ?? ''));
+                $bad += $v === null ? 1 : 0;
+                $d[$k] = $v ?? (onet_get($sid)[$k] ?? '');
+            }
+            onet_save($sid, $d);
+        }
+        redirect(a_url('onet', '&room='.$room.'&msg=saved'.($bad ? '&bad='.$bad : '')));
+    }
+
+    // ---------------------------------------------------------------- ไฟล์ตัวอย่าง (พร้อมรายชื่อและคะแนนเดิมของห้อง)
+    if (($_GET['dl'] ?? '') === 'csv') {
+        $line = fn($a) => implode(',', array_map(fn($v) => '"'.str_replace('"', '""', (string) $v).'"', $a))."\r\n";
+        $out = "\xEF\xBB\xBF".$line(array_merge(['เลขประจำตัวนักเรียน', 'ชื่อ-ชื่อสกุล'], array_values(ONET_SUBJ)));
+        foreach ($studs as $s) {
+            $o = onet_get((int) $s['id']);
+            $out .= $line(array_merge([$s['code'], $s['name']], array_map(fn($k) => $o[$k] ?? '', array_keys(ONET_SUBJ))));
+        }
+        mis_headers();
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="onet'.($room ? '_'.preg_replace('/\W+/', '_', (string) room_short($room)) : '').'.csv"');
+        echo $out;
+        exit;
+    }
+
+    $msg = '';
+    if (isset($_GET['imp'])) {
+        $msg = msg_box('นำเข้าคะแนน O-NET '.(int) $_GET['imp'].' คน'.((int) ($_GET['miss'] ?? 0) ? ' · ไม่พบนักเรียน '.(int) $_GET['miss'].' แถว' : '').((int) ($_GET['bad'] ?? 0) ? ' · คะแนนไม่ถูกต้อง (ไม่ใช่ 0-100) '.(int) $_GET['bad'].' ช่อง' : ''), (int) $_GET['imp'] > 0);
+    } elseif ((int) ($_GET['bad'] ?? 0)) {
+        $msg = msg_box('มีคะแนนไม่ถูกต้อง (ไม่ใช่ 0-100) '.(int) $_GET['bad'].' ช่อง — ช่องนั้นคงค่าเดิม', false);
+    }
+    $f = pick_form('onet', ['room' => ['ห้องเรียน', ['' => '- เลือกห้องเรียน -'] + $rooms, $room ?: '']]);
+    $note = '<p style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">คะแนน O-NET (ร้อยละ 0-100) ใช้แสดงใน ปพ.1 หัวข้อ "ผลการทดสอบระดับชาติ" และคำนวณ "สัดส่วนผลการเรียนและผลการทดสอบระดับชาติ" '
+        .'(ร้อยละ 20 ของผลการทดสอบ = 0.20 × คะแนนเฉลี่ยของวิชาที่มีคะแนน × 4 ÷ 100) — กรอกรายห้อง หรือนำเข้าจากไฟล์ CSV / คัดลอกตารางจาก Excel มาวาง (ทั้งโรงเรียนในครั้งเดียว) ช่องว่าง = ไม่มีคะแนนวิชานั้น</p>';
+    $yearIn = fn($y) => 'ปีการศึกษาที่สอบ <input type="number" name="year" value="'.(int) $y.'" min="2500" max="2700" class="general radius" style="width:80px;height:24px"/>';
+    $imp = '<div style="width:983px;margin:14px auto 0;text-align:left;background:#fff;border:1px solid #c6d5e1;padding:10px 12px;font-size:13px">'
+        .'<b><i class="fa fa-upload"></i> นำเข้าคะแนน O-NET จากไฟล์ / วางจาก Excel</b>'
+        .'<form method="post" enctype="multipart/form-data" action="'.h(a_url('onet', ($room ? '&room='.$room : '').'&act=import')).'" style="margin-top:6px">'
+        .'<div class="gray_12" style="margin-bottom:6px">มีคอลัมน์เลขประจำตัวนักเรียน (หรือเลขประจำตัวประชาชน 13 หลัก) และคอลัมน์คะแนนที่มีหัวคอลัมน์เป็นชื่อวิชา (ภาษาไทย คณิตศาสตร์ วิทยาศาสตร์ สังคมศึกษา สุขศึกษา ศิลปะ การงานอาชีพ ภาษาอังกฤษ) '
+        .'— ถ้าไม่มีหัวคอลัมน์ ให้เรียงคะแนนถัดจากเลขประจำตัวตามลำดับนี้ · ใช้ไฟล์รายงานผลจาก สทศ. ที่บันทึกเป็น CSV ได้ ถ้ามีเลขประจำตัวประชาชนและหัวคอลัมน์ชื่อวิชา</div>'
+        .'<textarea name="paste" class="general radius" style="width:100%;height:90px;font-family:monospace;font-size:12px" placeholder="เลขประจำตัวนักเรียน&#9;ภาษาไทย&#9;คณิตศาสตร์&#9;วิทยาศาสตร์&#9;ภาษาอังกฤษ"></textarea>'
+        .'<div style="margin-top:6px">หรือไฟล์ CSV <input type="file" name="file" accept=".csv,.txt"/> &nbsp; '.$yearIn($cy)
+        .' &nbsp; <input type="submit" value="นำเข้าและบันทึก" class="general radius" style="height:26px;padding:0 14px;cursor:pointer"/></div></form></div>';
+    if (!$room) {
+        return $msg.$f.$note.$imp;
+    }
+    $rows = '';
+    $years = [];
+    foreach ($studs as $i => $s) {
+        $o = onet_get((int) $s['id']);
+        if (!empty($o['year'])) {
+            $years[] = (int) $o['year'];
+        }
+        $cells = [[(int) $s['number'], ' align="center"'], h((string) $s['code']), name_nbsp((string) $s['name'])];
+        foreach (array_keys(ONET_SUBJ) as $k) {
+            $cells[] = ['<input type="text" name="v['.(int) $s['id'].']['.$k.']" value="'.h((string) ($o[$k] ?? '')).'" class="general radius" style="width:52px;height:20px;text-align:center" inputmode="decimal"/>', ' align="center"'];
+        }
+        $p = onet_part($o);
+        $cells[] = [$p === null ? '-' : number_format($p * 0.2, 2), ' align="center"'];
+        $rows .= zrow($cells, $i);
+    }
+    $y = $years ? max($years) : $cy;
+    $save = '<a href="javascript:void(0);" onclick="document.forms.onet.submit();" id="pinkgreenbtns" style="margin-left:4px"><img src="../icon_tools/vec_add_white.png" border="0" height="16"/> บันทึก</a>';
+    $table = '<form name="onet" method="post" action="'.h(a_url('onet', '&room='.$room.'&act=save')).'">'
+        .'<div style="width:983px;margin:0 auto 6px;text-align:left;font-size:13px">'.$yearIn($y).'</div>'
+        .list_table('คะแนน O-NET ห้อง '.h($rooms[$room]), array_merge([['เลขที่', ' style="width:40px"'], 'รหัส', 'ชื่อ-ชื่อสกุล'], array_map(fn($l) => [$l, ' style="text-align:center;font-size:12px"'], array_values(ONET_SUBJ)), [['20%', ' style="text-align:center"']]), $rows, '',
+            btn('ดาวน์โหลดไฟล์ CSV (รายชื่อ+คะแนนเดิม)', h(a_url('onet', '&room='.$room.'&dl=csv')), 'add').$save).'</form>';
+    return $msg.$f.$note.$table.$imp;
 }

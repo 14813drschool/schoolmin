@@ -826,6 +826,7 @@ function adm_pp7(bool $post)
             'l3' => mb_substr(trim((string) ($_GET['l3'] ?? '')), 0, 120),
             'date' => ppd_date('idate', date('Y-m-d')),
             'valid' => max(0, min(999, (int) ($_GET['valid'] ?? 120))),
+            'garuda' => ($_GET['mark'] ?? 'logo') === 'garuda',
         ];
         $pages = [];
         foreach (ppd_students() as $s) {
@@ -836,9 +837,10 @@ function adm_pp7(bool $post)
         ppd_print('ปพ.7 ใบรับรองผลการเรียน', $pages, false, ppd_pp1_css().'.p7 .a{font-size:15pt}.p7 .ul{height:5.6mm;line-height:6.2mm;padding:0 1mm;overflow:hidden;white-space:nowrap}');
     }
     $in = fn($n, $v, $w, $ph = '') => '<input type="text" name="'.$n.'" value="'.h($v).'" placeholder="'.h($ph).'" class="general radius" style="width:'.$w.'px;height:24px"/>';
-    return ppd_pick('pp7', 'ใบรับรองผลการเรียน (ปพ.7)', 'พิมพ์ตามแบบใบรับรองผลการเรียนของโรงเรียน (โลโก้โรงเรียน) — บรรทัดที่ 1 เว้นว่างได้ ระบบใส่สถานภาพให้อัตโนมัติ (กำลังศึกษาอยู่ในระดับชั้น… / สำเร็จการศึกษา… / ออกจากโรงเรียน…) '
+    return ppd_pick('pp7', 'ใบรับรองผลการเรียน (ปพ.7)', 'พิมพ์ตามแบบใบรับรองผลการเรียนของโรงเรียน (เลือกตราหัวเอกสารเป็นโลโก้โรงเรียนหรือตราครุฑได้) — บรรทัดที่ 1 เว้นว่างได้ ระบบใส่สถานภาพให้อัตโนมัติ (กำลังศึกษาอยู่ในระดับชั้น… / สำเร็จการศึกษา… / ออกจากโรงเรียน…) '
         .'— ชื่อบิดา มารดา สัญชาติ ศาสนา ดึงจาก "บันทึกข้อมูล ปพ.6"',
-        ppd_opt_row('เลขที่', $in('no', '', 120, '1/'.cur_term()[0]).' <span class="gray_12">พิมพ์ทั้งห้อง เลขที่จะเพิ่มทีละ 1 (เช่น 1/'.cur_term()[0].', 2/'.cur_term()[0].' …) เว้นว่างได้</span>')
+        ppd_opt_row('ตราหัวเอกสาร', '<label style="margin-right:18px;cursor:pointer"><input type="radio" name="mark" value="logo" checked/> โลโก้โรงเรียน</label><label style="cursor:pointer"><input type="radio" name="mark" value="garuda"/> ตราครุฑ</label>')
+        .ppd_opt_row('เลขที่', $in('no', '', 120, '1/'.cur_term()[0]).' <span class="gray_12">พิมพ์ทั้งห้อง เลขที่จะเพิ่มทีละ 1 (เช่น 1/'.cur_term()[0].', 2/'.cur_term()[0].' …) เว้นว่างได้</span>')
         .ppd_opt_row('บรรทัดที่ 1', $in('l1', '', 520, 'เว้นว่าง = สถานภาพอัตโนมัติ เช่น กำลังศึกษาอยู่ในระดับชั้นมัธยมศึกษาปีที่ 4'))
         .ppd_opt_row('บรรทัดที่ 2', $in('l2', 'มีความประพฤติดี เรียบร้อย', 520))
         .ppd_opt_row('บรรทัดที่ 3', $in('l3', '', 520, 'เช่น เป็นนักดนตรีของโรงเรียน / ออกให้เพื่อใช้ศึกษาต่อ'))
@@ -872,7 +874,7 @@ function ppd_pp7(array $s, array $o): string
     $reg = registrar_name();
     $dir = rpt_signer('ผู้อำนวยการ');
     return '<div class="p7">'
-        .'<div style="position:absolute;left:0;width:210mm;top:12.5mm;text-align:center"><img src="'.h(rpt_logo()).'" style="height:33mm" alt=""/></div>'
+        .'<div style="position:absolute;left:0;width:210mm;top:12.5mm;text-align:center"><img src="'.h(!empty($o['garuda']) && function_exists('sb_garuda') ? sb_garuda() : rpt_logo()).'" style="height:33mm" alt=""/></div>'
         .$C(0, 210, 51.3, '<b style="font-size:16.5pt">ใบรับรองผลการเรียน</b>')
         .$L(158.8, 59, 'เลขที่').$V(168.6, 196.3, 59, $o['no'])
         // โรงเรียน

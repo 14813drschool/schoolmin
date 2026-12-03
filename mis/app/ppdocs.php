@@ -81,8 +81,14 @@ function ppd_grad_years(): array
     return $o;
 }
 
-/** นักเรียนที่จะพิมพ์ตามที่เลือก: by=student (รายคน) / room (ทั้งห้อง) / grad (ผู้สำเร็จการศึกษา) */
+/** นักเรียนที่จะพิมพ์ (ใช้ข้อมูล "บันทึกข้อมูลนักเรียนสำหรับ ปพ." แทนข้อมูลทะเบียนเมื่อกรอกไว้) */
 function ppd_students(): array
+{
+    return array_map('ppd_apply', ppd_students_raw());
+}
+
+/** นักเรียนที่เลือก: by=student (รายคน) / room (ทั้งห้อง) / grad (ผู้สำเร็จการศึกษา) */
+function ppd_students_raw(): array
 {
     $cols = 'S.*, U.`name`, U.`sex`, U.`birthday`, U.`phone`, U.`active`';
     $by = (string) ($_GET['by'] ?? '');
@@ -418,7 +424,7 @@ function ppd_pp1(array $s, array $o): array
     $code = 'ปพ.1:'.PPD_CODE[$band];
     $copy = $o['copy'];
     $sc = ppd_school();
-    $p = pp6_person($s);
+    $p = ppd_person($s);
     $info = stinfo($sid);
     $st = student_status()[$sid] ?? [];
     $status = (string) (($st['status'] ?? '') ?: 'ศึกษาอยู่');
@@ -853,7 +859,7 @@ function ppd_pp7(array $s, array $o): string
     $sid = (int) $s['id'];
     $sc = ppd_school();
     $band = ppd_band($s);
-    $p = pp6_person($s);
+    $p = ppd_person($s);
     $st = student_status()[$sid] ?? [];
     $status = (string) (($st['status'] ?? '') ?: 'ศึกษาอยู่');
     [$pre, $fn, $sn] = pp6_name_parts((string) $s['name']);
@@ -1110,4 +1116,128 @@ function adm_onet(bool $post)
         .list_table('คะแนน O-NET ห้อง '.h($rooms[$room]), array_merge([['เลขที่', ' style="width:40px"'], 'รหัส', 'ชื่อ-ชื่อสกุล'], array_map(fn($l) => [$l, ' style="text-align:center;font-size:12px"'], array_values(ONET_SUBJ)), [['20%', ' style="text-align:center"']]), $rows, '',
             btn('ดาวน์โหลดไฟล์ CSV (รายชื่อ+คะแนนเดิม)', h(a_url('onet', '&room='.$room.'&dl=csv')), 'add').$save).'</form>';
     return $msg.$f.$note.$table.$imp;
+}
+
+/* ================================================================ บันทึกข้อมูลนักเรียนสำหรับ ปพ. (แยกจากทะเบียนนักเรียน)
+ * md ppinfo  r1=นักเรียน  value={birthday, sex, id_card, race, nation, religion, father, mother, guardian, entry_date, prev_school, prev_province, prev_class}
+ * เก็บเฉพาะค่าที่ต่างจากทะเบียนนักเรียน / บันทึกข้อมูล ปพ.6 — ช่องว่าง = ใช้ข้อมูลจากทะเบียน
+ * ไม่แก้ไขข้อมูลในทะเบียนนักเรียน
+ */
+
+const PPI_FIELDS = ['sex' => 'เพศ', 'birthday' => 'วันเกิด', 'id_card' => 'เลขประจำตัวประชาชน', 'race' => 'เชื้อชาติ', 'nation' => 'สัญชาติ', 'religion' => 'ศาสนา',
+    'father' => 'ชื่อ-ชื่อสกุลบิดา', 'mother' => 'ชื่อ-ชื่อสกุลมารดา', 'guardian' => 'ชื่อ-ชื่อสกุลผู้ปกครอง', 'entry_date' => 'วันเข้าเรียน', 'prev_school' => 'โรงเรียนเดิม', 'prev_province' => 'จังหวัด (โรงเรียนเดิม)', 'prev_class' => 'ชั้นเรียนสุดท้าย'];
+
+function ppi_get(int $sid): array
+{
+    return json_decode((string) md_get('ppinfo', $sid), true) ?: [];
+}
+
+/** ข้อมูลทะเบียนของนักเรียนใน ปพ. (เพศ วันเกิด เลขประจำตัวประชาชน) แทนด้วยค่าที่บันทึกสำหรับ ปพ. */
+function ppd_apply(array $s): array
+{
+    $i = ppi_get((int) $s['id']);
+    foreach (['sex', 'birthday', 'id_card'] as $k) {
+        if (($i[$k] ?? '') !== '') {
+            $s[$k] = $i[$k];
+        }
+    }
+    return $s;
+}
+
+/** ข้อมูลบุคคลใน ปพ. = บันทึกข้อมูล ปพ.6 + ค่าที่บันทึกสำหรับ ปพ. */
+function ppd_person(array $s): array
+{
+    $p = pp6_person($s);
+    foreach (ppi_get((int) $s['id']) as $k => $v) {
+        if ($v !== '' && !in_array($k, ['sex', 'birthday', 'id_card'], true)) {
+            $p[$k] = $v;
+        }
+    }
+    return $p;
+}
+
+/** ค่าจากทะเบียน (ก่อนแทนด้วยข้อมูล ปพ.) ของแต่ละช่อง */
+function ppi_base(array $s): array
+{
+    $p = pp6_person($s);
+    $b = ['sex' => (string) ($s['sex'] ?? ''), 'birthday' => !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? substr((string) $s['birthday'], 0, 10) : '', 'id_card' => preg_replace('/\D/', '', (string) $s['id_card'])];
+    foreach (array_keys(PPI_FIELDS) as $k) {
+        $b[$k] ??= (string) ($p[$k] ?? '');
+    }
+    return $b;
+}
+
+function adm_pp_info(bool $post)
+{
+    $rooms = room_options();
+    $room = (int) ($_GET['room'] ?? 0);
+    $room = isset($rooms[$room]) ? $room : 0;
+    $f = pick_form('pp_info', ['room' => ['ห้องเรียน', ['' => '- เลือกห้องเรียน -'] + $rooms, $room ?: '']]);
+    $note = '<p style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">ข้อมูลที่ใช้พิมพ์ ปพ.1 ปพ.2 ปพ.3 ปพ.4 ปพ.7 แยกจากทะเบียนนักเรียน (ไม่แก้ไขข้อมูลในทะเบียน) — ช่องที่แสดงค่าไว้แล้วมาจากทะเบียนนักเรียน / บันทึกข้อมูล ปพ.6 '
+        .'แก้หรือกรอกเพิ่มได้ ระบบเก็บเฉพาะค่าที่ต่างจากทะเบียน · ลบค่าที่กรอกเอง (ให้กลับไปใช้ข้อมูลทะเบียน) ได้โดยติ๊ก "ใช้ข้อมูลทะเบียน"</p>';
+    if (!$room) {
+        return $f.$note;
+    }
+    $studs = q('SELECT S.*, U.`name`, U.`sex`, U.`birthday`, U.`phone` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`room`=? AND U.`active`=1 ORDER BY S.`number`, S.`student_id`', [$room]);
+    if ($post) {
+        $ids = array_column($studs, null, 'id');
+        foreach ((array) ($_POST['v'] ?? []) as $sid => $row) {
+            if (!isset($ids[$sid])) {
+                continue;
+            }
+            $sid = (int) $sid;
+            if (!empty($_POST['reset'][$sid])) {
+                md_set('ppinfo', $sid, '', '', null);
+                continue;
+            }
+            $base = ppi_base($ids[$sid]);
+            $d = [];
+            foreach (array_keys(PPI_FIELDS) as $k) {
+                $v = mb_substr(trim((string) ($row[$k] ?? '')), 0, 150);
+                if ($k === 'id_card') {
+                    $v = preg_replace('/\D/', '', $v);
+                } elseif ($k === 'sex') {
+                    $v = in_array($v, ['m', 'f'], true) ? $v : '';
+                } elseif ($k === 'birthday') {
+                    $v = preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : '';
+                }
+                if ($v !== '' && $v !== (string) ($base[$k] ?? '')) {
+                    $d[$k] = $v;
+                }
+            }
+            md_set('ppinfo', $sid, '', '', $d ? json_encode($d, JSON_UNESCAPED_UNICODE) : null);
+        }
+        admin_done('pp_info', '&room='.$room);
+    }
+    $in = fn($n, $v, $w, $own, $type = 'text', $ph = '') => '<input type="'.$type.'" name="'.$n.'" value="'.h($v).'" placeholder="'.h($ph).'" class="general radius" style="width:'.$w.'px;height:22px'.($own ? ';background:#FFF8E1;border-color:#F0C36D' : '').'"/>';
+    $w = ['id_card' => 118, 'race' => 60, 'nation' => 60, 'religion' => 60, 'father' => 170, 'mother' => 170, 'guardian' => 170, 'entry_date' => 130, 'prev_school' => 150, 'prev_province' => 90, 'prev_class' => 130];
+    $ph = ['entry_date' => '16 พฤษภาคม 2568', 'prev_class' => 'ประถมศึกษาปีที่ 6'];
+    $rows = '';
+    foreach ($studs as $i => $s) {
+        $sid = (int) $s['id'];
+        $own = ppi_get($sid);
+        $val = array_merge(ppi_base($s), $own);
+        $cells = '<td style="text-align:center">'.(int) $s['number'].'</td><td>'.h((string) $s['student_id']).'</td><td style="white-space:nowrap">'.name_nbsp((string) $s['name']).'</td>';
+        foreach (array_keys(PPI_FIELDS) as $k) {
+            $n = 'v['.$sid.']['.$k.']';
+            $o = isset($own[$k]);
+            if ($k === 'sex') {
+                $cells .= '<td>'.sel($n, ['' => '-', 'm' => 'ชาย', 'f' => 'หญิง'], $val[$k], 'style="height:24px'.($o ? ';background:#FFF8E1' : '').'"').'</td>';
+            } elseif ($k === 'birthday') {
+                $cells .= '<td>'.$in($n, $val[$k], 130, $o, 'date').'</td>';
+            } else {
+                $cells .= '<td>'.$in($n, $val[$k], $w[$k] ?? 120, $o, 'text', $ph[$k] ?? '').'</td>';
+            }
+        }
+        $cells .= '<td style="text-align:center">'.($own ? '<label title="ลบค่าที่กรอกเอง กลับไปใช้ข้อมูลทะเบียน"><input type="checkbox" name="reset['.$sid.']" value="1"/></label>' : '').'</td>';
+        $rows .= '<tr class="'.($i % 2 ? 'oddrow' : 'evenrow').'">'.$cells.'</tr>';
+    }
+    $th = '<th>เลขที่</th><th>รหัส</th><th>ชื่อ-ชื่อสกุล</th>'.implode('', array_map(fn($l) => '<th style="white-space:nowrap">'.$l.'</th>', PPI_FIELDS)).'<th style="white-space:nowrap">ใช้ข้อมูล<br>ทะเบียน</th>';
+    $save = '<a href="javascript:void(0);" onclick="document.forms.ppinfo.submit();" id="pinkgreenbtns" style="margin-left:4px"><img src="../icon_tools/vec_add_white.png" border="0" height="16"/> บันทึก</a>';
+    return $f.$note.'<form name="ppinfo" method="post" action="'.h(a_url('pp_info', '&room='.$room)).'">'
+        .'<div style="width:983px;margin:0 auto;text-align:left"><div style="font-size:16px;font-weight:bold;margin-bottom:6px">ข้อมูลนักเรียนสำหรับ ปพ. ห้อง '.h($rooms[$room]).' <span style="float:right">'.$save.'</span></div>'
+        .'<div style="overflow-x:auto;border:1px solid #c6d5e1;background:#fff"><table class="tinytable" style="border-collapse:collapse;font-size:12px;min-width:100%"><thead><tr>'.$th.'</tr></thead><tbody>'
+        .($rows ?: '<tr><td colspan="'.(count(PPI_FIELDS) + 4).'" style="text-align:center;color:#999">ไม่พบนักเรียน</td></tr>').'</tbody></table></div>'
+        .'<div class="gray_12" style="margin-top:6px">ช่องสีเหลือง = ค่าที่กรอกสำหรับ ปพ. (ต่างจากทะเบียน) · เลื่อนตารางไปทางขวาเพื่อกรอกช่องที่เหลือ</div>'
+        .'<div style="text-align:right;margin-top:6px">'.$save.'</div></div></form>';
 }

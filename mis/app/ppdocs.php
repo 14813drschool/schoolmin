@@ -296,168 +296,338 @@ function ppd_garuda(int $h = 26): string
     return '<div class="c"><img src="'.h(function_exists('sb_garuda') ? sb_garuda() : rpt_logo()).'" style="height:'.$h.'mm" alt=""/></div>';
 }
 
-/* ================================================================ ปพ.1 ระเบียนแสดงผลการเรียน */
+/* ================================================================ ปพ.1 ระเบียนแสดงผลการเรียน
+ * ตามแบบพิมพ์ ปพ.1 (2 หน้า หน้า-หลัง) ตำแหน่งเป็นมิลลิเมตรบนกระดาษ A4
+ *  สำเนา (ver=copy)  : พิมพ์หัวครบ (ตราครุฑ ชื่อแบบ ปพ.1:x ชุดที่ เลขที่) + ชื่อนายทะเบียน/ผู้อำนวยการ/วันที่
+ *  ฉบับจริง (ver=real): พิมพ์ลงแบบพิมพ์ที่มีหัวอยู่แล้ว — เว้นหัวว่าง และเว้นชื่อผู้ลงนามให้ลงนามเอง
+ */
+
+const PPD_IS = 'การศึกษาค้นคว้าด้วยตนเอง (IS)';
 
 function adm_pp1(bool $post)
 {
     if (isset($_GET['print'])) {
-        $issue = ppd_date('idate', date('Y-m-d'));
+        $o = [
+            'copy' => ($_GET['ver'] ?? 'copy') !== 'real',
+            'set' => mb_substr(trim((string) ($_GET['set'] ?? '')), 0, 20),
+            'no' => mb_substr(trim((string) ($_GET['no'] ?? '')), 0, 20),
+            'date' => ppd_date('idate'),
+            'note' => mb_substr(trim((string) ($_GET['note'] ?? '')), 0, 300),
+        ];
         $pages = [];
         foreach (ppd_students() as $s) {
-            array_push($pages, ...ppd_pp1($s, $issue));
+            array_push($pages, ...ppd_pp1($s, $o));
+            // เลขที่ถัดไป (คงจำนวนหลักเดิม เช่น 000001 -> 000002)
+            if (preg_match('/^(.*?)(\d+)$/', $o['no'], $m)) {
+                $o['no'] = $m[1].str_pad((string) ((int) $m[2] + 1), strlen($m[2]), '0', STR_PAD_LEFT);
+            }
         }
-        ppd_print('ปพ.1 ระเบียนแสดงผลการเรียน', $pages, false, '.cl{font-size:12.5pt;line-height:1.02}.cl td,.cl th{padding:0 2px;height:4.6mm}.cl .h td{font-weight:bold;background:#f1f1f1;text-align:center}'
-            .'.inf td{padding:0 2px;font-size:14pt;line-height:1.25;white-space:nowrap}.sm td,.sm th{font-size:14pt;line-height:1.15;padding:1px 4px}');
+        ppd_print('ปพ.1 ระเบียนแสดงผลการเรียน', $pages, false, ppd_pp1_css());
     }
-    return ppd_pick('pp1', 'ระเบียนแสดงผลการเรียน (ปพ.1)', 'พิมพ์ตามแบบ ปพ.1 หลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน (ปพ.1:ป ประถมศึกษา / ปพ.1:บ มัธยมศึกษาตอนต้น / ปพ.1:พ มัธยมศึกษาตอนปลาย ตามช่วงชั้นของนักเรียน) '
-        .'ใบละ 2 หน้า: หน้า 1 ข้อมูลนักเรียนและผลการเรียนรายวิชาทุกภาคเรียน / หน้า 2 สรุปผลการเรียนรายกลุ่มสาระ กิจกรรมพัฒนาผู้เรียน การอ่าน คิดวิเคราะห์และเขียน คุณลักษณะอันพึงประสงค์ (พิมพ์หน้า-หลังได้) '
-        .'ข้อมูลบิดา มารดา สัญชาติ ศาสนา ดึงจาก "บันทึกข้อมูล ปพ.6" ของครูประจำชั้น', ppd_opt_row('วันที่ออกเอกสาร', ppd_date_in('idate', date('Y-m-d'))), true);
+    $radio = fn($v, $l, $on) => '<label style="margin-right:18px;cursor:pointer"><input type="radio" name="ver" value="'.$v.'"'.($on ? ' checked' : '').'/> '.$l.'</label>';
+    return ppd_pick('pp1', 'ระเบียนแสดงผลการเรียน (ปพ.1)', 'พิมพ์ตามแบบ ปพ.1 (ปพ.1:ป ประถมศึกษา / ปพ.1:บ มัธยมศึกษาตอนต้น / ปพ.1:พ มัธยมศึกษาตอนปลาย ตามช่วงชั้นของนักเรียน) ใบละ 2 หน้า (พิมพ์หน้า-หลัง) '
+        .'— <b>สำเนา</b> พิมพ์หัวเอกสารครบ / <b>ฉบับจริง</b> สำหรับพิมพ์ลงแบบพิมพ์ ปพ.1 ที่มีหัวอยู่แล้ว (เว้นหัวว่าง และเว้นชื่อผู้ลงนาม) '
+        .'— ผลการประเมินการอ่านฯ คุณลักษณะฯ กิจกรรม ผลการตัดสิน และวันอนุมัติการจบ จะแสดงเมื่อนักเรียนมีสถานภาพ "จบการศึกษา" '
+        .'— วันเข้าเรียน โรงเรียนเดิม ชั้นเรียนสุดท้าย ชื่อบิดา มารดา สัญชาติ ศาสนา กรอกได้ที่ "บันทึกข้อมูล ปพ.6"',
+        ppd_opt_row('แบบพิมพ์', $radio('copy', 'สำเนา (มีหัวเอกสารครบ)', true).$radio('real', 'ฉบับจริง (พิมพ์ลงแบบพิมพ์ ไม่มีหัว)', false))
+        .ppd_opt_row('ชุดที่ / เลขที่', 'ชุดที่ <input type="text" name="set" value="" placeholder="00001" class="general radius" style="width:90px;height:24px"/> &nbsp; เลขที่เริ่มต้น <input type="text" name="no" value="" placeholder="000001" class="general radius" style="width:110px;height:24px"/> <span class="gray_12">พิมพ์ทั้งห้อง เลขที่จะเพิ่มทีละ 1 ตามลำดับนักเรียน (เว้นว่างได้)</span>')
+        .ppd_opt_row('วันที่ (ผู้อำนวยการ)', ppd_date_in('idate').' <span class="gray_12">เว้นว่าง = ใช้วันอนุมัติการจบ (ถ้ามี)</span>')
+        .ppd_opt_row('หมายเหตุ', '<input type="text" name="note" value="" placeholder="เช่น * เป็นโรงเรียนมาตรฐานสากลตามประกาศ สพฐ." class="general radius" style="width:520px;height:24px"/>'), true);
+}
+
+function ppd_pp1_css(): string
+{
+    return '.pg{padding:0}.pg .a{position:absolute;white-space:nowrap}'
+        .'.ir{position:absolute;display:flex;align-items:flex-end;height:5.5mm;font-size:13pt;line-height:1}.ir .lb{flex:none;padding-right:1.5mm}.ir .v{border-bottom:1px solid #000;height:5mm;line-height:5.6mm;padding:0 1.5mm;white-space:nowrap;overflow:hidden;flex:none}.ir .f{flex:1}.ir .cc{text-align:center}'
+        .'.gt{position:absolute;border-collapse:collapse;table-layout:fixed;border:1.3px solid #000}.gt th{border:1px solid #000;font-weight:bold;padding:0;text-align:center;vertical-align:middle}'
+        .'.gt td{border-left:1px solid #000;border-right:1px solid #000;vertical-align:top;padding:0;overflow:hidden}.gt .vt{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;display:inline-block;line-height:1}'
+        .'.ln{white-space:nowrap;overflow:hidden;padding:0 1mm;font-size:10.5pt}.ln.c{text-align:center;padding:0}.ln.b{font-weight:bold}'
+        .'.bx{position:absolute;border:1.3px solid #000}.hl{position:absolute;border-top:1px solid #000;height:0}.vl{position:absolute;border-left:1px solid #000;width:0}'
+        .'.ul{display:inline-block;border-bottom:1px solid #000;text-align:center;height:5mm;line-height:5.6mm;vertical-align:bottom}'
+        .'.s12{font-size:12pt}.s13{font-size:13pt}.s9{font-size:9pt}.bd{font-weight:bold}';
+}
+
+/** วันที่แยกส่วน [วัน, เดือน, ปี พ.ศ.] */
+function ppd_dparts(string $iso): array
+{
+    $t = ppd_thdate($iso);
+    return $t === '' ? ['', '', ''] : explode(' ', $t) + ['', '', ''];
+}
+
+/** ช่องข้อมูล 1 แถวของ ปพ.1: [[label, value, widthMm|0=ยืด, center]] */
+function ppd_irow(float $x, float $y, float $w, array $parts): string
+{
+    $o = '<div class="ir" style="left:'.$x.'mm;top:'.$y.'mm;width:'.$w.'mm">';
+    foreach ($parts as $p) {
+        [$l, $v, $vw, $c] = $p + ['', '', 0, false];
+        $o .= ($l !== '' ? '<span class="lb">'.$l.'</span>' : '').'<span class="v'.($vw ? '' : ' f').($c ? ' cc' : '').'"'.($vw ? ' style="width:'.$vw.'mm"' : '').'>'.($v !== '' ? h($v) : '&nbsp;').'</span>'.($vw ? '<span style="width:2mm;flex:none"></span>' : '');
+    }
+    return $o.'</div>';
+}
+
+/** ตาราง 3 กลุ่มคอลัมน์ (ผลการเรียน / กิจกรรม) — $cols[g] = [[ชนิด, ข้อความ, ช่อง2, ช่อง3], ...] */
+function ppd_grid(float $top, float $height, float $headH, float $rowH, string $h1, string $h2, string $h3, array $cols, float $fs2 = 10.5): string
+{
+    $o = '<table class="gt" style="left:10mm;top:'.$top.'mm;width:189mm;height:'.$height.'mm"><colgroup>'.str_repeat('<col style="width:45.5mm"><col style="width:8.8mm"><col style="width:8.7mm">', 3).'</colgroup><tr style="height:'.$headH.'mm">';
+    for ($g = 0; $g < 3; $g++) {
+        $o .= '<th class="s13">'.$h1.'</th><th><span class="vt" style="font-size:10pt">'.$h2.'</span></th><th><span class="vt" style="font-size:'.$fs2.'pt">'.$h3.'</span></th>';
+    }
+    $o .= '</tr><tr>';
+    for ($g = 0; $g < 3; $g++) {
+        $a = $b = $c = '';
+        foreach ($cols[$g] ?? [] as $l) {
+            $st = ' style="height:'.$rowH.'mm;line-height:'.($rowH + 0.4).'mm"';
+            $bold = $l[0] === 'h' || $l[0] === 's';
+            $a .= '<div class="ln'.($bold ? ' b' : '').'"'.$st.'>'.h($l[1]).'</div>';
+            $b .= '<div class="ln c"'.$st.'>'.h((string) ($l[2] ?? '')).'</div>';
+            $c .= '<div class="ln c"'.$st.'>'.h((string) ($l[3] ?? '')).'</div>';
+        }
+        $o .= '<td>'.$a.'</td><td>'.$b.'</td><td>'.$c.'</td>';
+    }
+    return $o.'</tr></table>';
+}
+
+/** แบ่งบรรทัดลง 3 คอลัมน์: คอลัมน์ละ 1 ปีการศึกษา (ไม่เกิน 3 ปี) ไม่งั้นต่อเนื่องเท่า ๆ กัน */
+function ppd_split3(array $byYear, array $caps): array
+{
+    $cols = array_values($byYear);
+    $fit = count($cols) <= 3;
+    foreach ($cols as $i => $c) {
+        $fit = $fit && count($c) <= ($caps[$i] ?? $caps[2]);
+    }
+    if ($fit) {
+        return $cols;
+    }
+    $all = array_merge(...($cols ?: [[]]));
+    $out = [[], [], []];
+    $g = 0;
+    foreach ($all as $l) {
+        if ($g < 2 && count($out[$g]) >= $caps[$g]) {
+            $g++;
+        }
+        $out[$g][] = $l;
+    }
+    return $out;
 }
 
 /** ปพ.1 ของนักเรียน 1 คน = 2 หน้า */
-function ppd_pp1(array $s, string $issue): array
+function ppd_pp1(array $s, array $o): array
 {
     $sid = (int) $s['id'];
     $band = ppd_band($s);
+    $code = 'ปพ.1:'.PPD_CODE[$band];
+    $copy = $o['copy'];
     $sc = ppd_school();
     $p = pp6_person($s);
     $info = stinfo($sid);
     $st = student_status()[$sid] ?? [];
-    $status = (string) ($st['status'] ?? 'ศึกษาอยู่');
+    $status = (string) (($st['status'] ?? '') ?: 'ศึกษาอยู่');
+    $graduated = in_array($status, GRAD_STATUS, true);
     [$pre, $fn, $sn] = pp6_name_parts((string) $s['name']);
     $grades = ppd_band_grades($s);
-    $years = pp6_years($s);
+    $levelName = LEVEL_NAME[$band] ?? '';
+    $sign = fn($n) => $copy ? $n : '';
 
-    // ผลการเรียนรายวิชา: เรียงตามปี/ภาค แบ่ง 3 คอลัมน์แบบแบบพิมพ์
-    $lines = [];
+    /* ---------- หน้า 1 ---------- */
+    $hd = '';
+    $setNo = '<span class="a bd" style="left:57mm;top:%smm;font-size:14pt">ชุดที่</span><span class="a ul" style="left:68mm;top:%smm;width:37mm;font-size:16pt">'.h($o['set']).'</span>'
+        .'<span class="a bd" style="left:106mm;top:%smm;font-size:14pt">เลขที่</span><span class="a ul" style="left:114mm;top:%smm;width:44mm;font-size:16pt">'.h($o['no']).'</span>';
+    if ($copy) {
+        $hd = '<img src="'.h(function_exists('sb_garuda') ? sb_garuda() : rpt_logo()).'" style="position:absolute;left:11mm;top:9.5mm;height:12mm" alt=""/>'
+            .'<span class="a bd" style="left:29mm;top:10mm;font-size:15.5pt">ระเบียนแสดงผลการเรียนหลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน ระดับ'.h($levelName).'</span>'
+            .'<span class="a bd" style="left:29mm;top:18.5mm;font-size:14pt">'.h($code).'</span>'.sprintf($setNo, 18.5, 17.5, 18.5, 17.5);
+    }
+    $photo = '<div style="position:absolute;left:175.5mm;top:20.5mm;width:22.5mm;height:30mm;border:1px dashed #000;text-align:right;overflow:hidden">'
+        .(strpos(avatar_url($sid), 'nopic') === false ? '<img src="'.h(avatar_url($sid)).'" style="width:100%;height:100%;object-fit:cover" alt=""/>' : '<span class="bd s12" style="padding:1mm 1.5mm;display:inline-block">3x4 ซม.</span>').'</div>';
+    $bd = !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? ppd_dparts((string) $s['birthday']) : ['', '', ''];
+    $entry = trim((string) ($p['entry_date'] ?? '')) ?: (($info['entry_year'] ?? '') !== '' ? 'ปีการศึกษา '.$info['entry_year'] : '');
+    $L = 10;
+    $R = 104;
+    $y = 26;
+    $rh = 5.6;
+    $inf = ppd_irow($L, $y, 165, [['โรงเรียน', $sc['name']]])
+        .ppd_irow($L, $y + $rh, 165, [['สังกัด', $sc['aff']]])
+        .ppd_irow($L, $y + 2 * $rh, 90, [['ตำบล/แขวง', $sc['tambon']]]).ppd_irow($R, $y + 2 * $rh, 71, [['ชื่อ', $pre.$fn]])
+        .ppd_irow($L, $y + 3 * $rh, 90, [['อำเภอ/เขต', $sc['amphoe']]]).ppd_irow($R, $y + 3 * $rh, 71, [['ชื่อสกุล', $sn]])
+        .ppd_irow($L, $y + 4 * $rh, 90, [['จังหวัด', $sc['province']]]).ppd_irow($R, $y + 4 * $rh, 73, [['เลขประจำตัวนักเรียน', (string) $s['student_id']]])
+        .ppd_irow($L, $y + 5 * $rh, 90, [['สำนักงานเขตพื้นที่การศึกษา', $sc['area']]]).ppd_irow($R, $y + 5 * $rh, 73, [['เลขประจำตัวประชาชน', pp6_idcard((string) $s['id_card'])]])
+        .ppd_irow($L, $y + 6 * $rh, 90, [['วันเข้าเรียน', $entry]]).ppd_irow($R, $y + 6 * $rh, 95, [['เกิดวันที่', $bd[0], 11, true], ['เดือน', $bd[1], 24, true], ['พ. ศ.', $bd[2], 0, true]])
+        .ppd_irow($L, $y + 7 * $rh, 90, [['โรงเรียนเดิม', (string) ($p['prev_school'] ?? '')]]).ppd_irow($R, $y + 7 * $rh, 95, [['เพศ', ['m' => 'ชาย', 'f' => 'หญิง'][$s['sex'] ?? ''] ?? '', 13, true], ['สัญชาติ', (string) $p['nation'], 20, true], ['ศาสนา', (string) $p['religion'], 0, true]])
+        .ppd_irow($L, $y + 8 * $rh, 90, [['จังหวัด', (string) ($p['prev_province'] ?? '')]]).ppd_irow($R, $y + 8 * $rh, 95, [['ชื่อ-ชื่อสกุลบิดา', (string) ($p['father'] ?? '')]])
+        .ppd_irow($L, $y + 9 * $rh, 90, [['ชั้นเรียนสุดท้าย', (string) ($p['prev_class'] ?? '')]]).ppd_irow($R, $y + 9 * $rh, 95, [['ชื่อ-ชื่อสกุลมารดา', (string) ($p['mother'] ?? '')]]);
+
+    // ผลการเรียนรายวิชา: คอลัมน์ละ 1 ปีการศึกษา (ภาคเรียนที่ 1 แล้ว 2) แยกรายวิชาพื้นฐาน / เพิ่มเติม
     $byTerm = [];
     foreach ($grades as $g) {
         if ((int) $g['ctype'] !== 9) {
-            $byTerm[$g['year'].'/'.$g['term']][] = $g;
+            $byTerm[(int) $g['year']][(int) $g['term']][] = $g;
         }
     }
-    uksort($byTerm, fn($a, $b) => array_map('intval', explode('/', $a)) <=> array_map('intval', explode('/', $b)));
-    foreach ($byTerm as $yt => $gs) {
-        [$y, $t] = explode('/', $yt);
-        usort($gs, fn($a, $b) => [(int) $a['ctype'], sara_rank((string) $a['course_code']), (string) $a['course_code']] <=> [(int) $b['ctype'], sara_rank((string) $b['course_code']), (string) $b['course_code']]);
-        $lines[] = ['h', 'ปีการศึกษา '.$y.' ภาคเรียนที่ '.$t.' ('.ppd_cls($gs[0]).')'];
-        foreach ($gs as $g) {
-            $lines[] = ['c', (string) $g['course_code'], (string) $g['course_name'], rp_num($g['credit'], 1), (string) $g['grade']];
-        }
-    }
-    // แบบพิมพ์: 1 คอลัมน์ต่อ 1 ปีการศึกษา (ไม่เกิน 3 ปี) ถ้าเกินหรือยาวเกินหน้า แบ่งต่อเนื่องเป็น 3 คอลัมน์เท่า ๆ กัน
+    ksort($byTerm);
     $byYear = [];
-    foreach ($lines as $i => $l) {
-        if ($l[0] === 'h') {
-            $cy = preg_replace('/^ปีการศึกษา (\d+).*/u', '$1', $l[1]);
-        }
-        $byYear[$cy ?? ''][] = $l;
-    }
-    $cols = array_values($byYear);
-    if (count($cols) > 3 || ($cols && max(array_map('count', $cols)) > 36)) {
-        $cols = array_chunk($lines, max(26, (int) ceil(count($lines) / 3)));
-    }
-    $per = max(26, $cols ? max(array_map('count', $cols)) : 0);
-    $cols += [[], [], []];
-    $lastH = '';
-    $colHtml = '';
-    for ($i = 0; $i < 3; $i++) {
-        $c = $cols[$i] ?? [];
-        if ($c && $c[0][0] === 'c' && $lastH !== '') {
-            array_unshift($c, ['h', $lastH.' (ต่อ)']);
-        }
-        foreach ($c as $l) {
-            if ($l[0] === 'h') {
-                $lastH = preg_replace('/ \(ต่อ\)$/u', '', $l[1]);
+    foreach ($byTerm as $yy => $terms) {
+        ksort($terms);
+        foreach ($terms as $tt => $gs) {
+            usort($gs, fn($a, $b) => [sara_rank((string) $a['course_code']), (string) $a['course_code']] <=> [sara_rank((string) $b['course_code']), (string) $b['course_code']]);
+            $byYear[$yy][] = ['h', 'ปีการศึกษา '.$yy.'  ภาคเรียนที่ '.$tt];
+            foreach ([1 => 'รายวิชาพื้นฐาน', 2 => 'รายวิชาเพิ่มเติม'] as $type => $lab) {
+                $part = array_filter($gs, fn($g) => ((int) $g['ctype'] === 2 ? 2 : 1) === $type);
+                if ($part) {
+                    $byYear[$yy][] = ['s', $lab];
+                    foreach ($part as $g) {
+                        $byYear[$yy][] = ['c', $g['course_code'].'  '.$g['course_name'], rp_num($g['credit'], 1), (string) $g['grade']];
+                    }
+                }
             }
         }
-        $tr = '';
-        foreach ($c as $l) {
-            $tr .= $l[0] === 'h' ? '<tr class="h"><td colspan="4">'.h($l[1]).'</td></tr>'
-                : '<tr><td style="white-space:nowrap">'.h($l[1]).'</td><td style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">'.h($l[2]).'</td><td class="c">'.h($l[3]).'</td><td class="c">'.h($l[4]).'</td></tr>';
-        }
-        $tr .= str_repeat('<tr><td>&nbsp;</td><td></td><td></td><td></td></tr>', max(0, $per + 1 - count($c)));
-        $colHtml .= '<td style="width:33.33%;vertical-align:top;padding:0;border:none"><table class="bt cl" style="width:100%;table-layout:fixed"><colgroup><col style="width:15mm"><col><col style="width:9mm"><col style="width:9mm"></colgroup>'
-            .'<tr><th>รหัสวิชา</th><th>รายวิชา</th><th>หน่วย<br>กิต</th><th>ผลการ<br>เรียน</th></tr>'.$tr.'</table></td>';
     }
+    $cols = ppd_split3($byYear, [44, 44, 39]);
+    $tbl = ppd_grid(90.5, 197.5, 11.8, 4.2, 'รหัส/รายวิชา', 'หน่วยกิต', 'ผลการเรียน', $cols, 7);
+    $regSign = '<div style="position:absolute;left:136mm;top:267.3mm;width:62.2mm;height:20mm;border-top:1px solid #000;background:#fff">'
+        .'<span class="a s13" style="left:3mm;top:10mm">(</span><span class="a ul s13" style="left:6mm;top:9.6mm;width:50mm">'.h($sign(registrar_name())).'</span><span class="a s13" style="left:57.5mm;top:10mm">)</span>'
+        .'<span class="a s13" style="left:0;width:62.8mm;text-align:center;top:15mm">นายทะเบียน</span></div>';
+    $page1 = $hd.$photo.$inf.'<div class="a bd" style="left:10mm;width:189mm;text-align:center;top:84.2mm;font-size:14pt">ผลการเรียนรายวิชา</div>'.$tbl.$regSign;
 
-    $bd = !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? (string) $s['birthday'] : '';
-    $bdp = $bd !== '' ? explode(' ', th_date($bd, ' ')) : ['', '', ''];
-    $entry = (string) ($info['entry_year'] ?? '');
-    $lastCls = $grades ? ppd_cls(end($grades)) : class_short($s['class']);
-    $levelName = LEVEL_NAME[$band] ?? '';
-    $head = '<div class="no">ชุดที่ '.ppd_dl('', '14mm').' เลขที่ '.ppd_dl('', '18mm').'</div><div class="code">ปพ.1 : '.PPD_CODE[$band].'</div>'
-        .ppd_garuda(20).'<div class="c b" style="font-size:20pt;line-height:1.15;margin-top:1mm">ระเบียนแสดงผลการเรียนหลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน</div><div class="c b" style="font-size:18pt;line-height:1.15">ระดับ'.h($levelName).'</div>';
-    $info1 = '<table style="width:100%;margin-top:2mm"><tr><td style="vertical-align:top;width:48%"><table class="inf">'
-        .'<tr><td>โรงเรียน '.ppd_dl(h($sc['name']), '62mm').'</td></tr>'
-        .'<tr><td>สังกัด '.ppd_dl(h($sc['aff']), '66mm').'</td></tr>'
-        .'<tr><td>ตำบล/แขวง '.ppd_dl(h($sc['tambon']), '22mm').' อำเภอ/เขต '.ppd_dl(h($sc['amphoe']), '22mm').'</td></tr>'
-        .'<tr><td>จังหวัด '.ppd_dl(h($sc['province']), '24mm').' สำนักงานเขตพื้นที่การศึกษา '.ppd_dl(h($sc['area']), '14mm').'</td></tr>'
-        .'<tr><td>วันเข้าเรียน '.ppd_dl($entry !== '' ? 'ปีการศึกษา '.h($entry) : '', '58mm').'</td></tr>'
-        .'<tr><td>โรงเรียนเดิม '.ppd_dl(h((string) ($p['prev_school'] ?? '')), '57mm').'</td></tr>'
-        .'<tr><td>จังหวัด '.ppd_dl(h((string) ($p['prev_province'] ?? '')), '24mm').' ชั้นเรียนสุดท้าย '.ppd_dl(h((string) ($p['prev_class'] ?? '')), '18mm').'</td></tr>'
-        .'</table></td><td style="vertical-align:top"><table class="inf">'
-        .'<tr><td>ชื่อ '.ppd_dl(h($pre.$fn), '36mm').' ชื่อสกุล '.ppd_dl(h($sn), '30mm').'</td></tr>'
-        .'<tr><td>เลขประจำตัวนักเรียน '.ppd_dl(h((string) $s['student_id']), '22mm').' เพศ '.ppd_dl(['m' => 'ชาย', 'f' => 'หญิง'][$s['sex'] ?? ''] ?? '', '12mm').'</td></tr>'
-        .'<tr><td>เลขประจำตัวประชาชน '.ppd_dl(h(pp6_idcard((string) $s['id_card'])), '42mm').'</td></tr>'
-        .'<tr><td>เกิดวันที่ '.ppd_dl(h($bdp[0]), '8mm').' เดือน '.ppd_dl(h($bdp[1] ?? ''), '20mm').' พ.ศ. '.ppd_dl(h($bdp[2] ?? ''), '14mm').'</td></tr>'
-        .'<tr><td>สัญชาติ '.ppd_dl(h((string) $p['nation']), '18mm').' ศาสนา '.ppd_dl(h((string) $p['religion']), '18mm').'</td></tr>'
-        .'<tr><td>ชื่อ-ชื่อสกุลบิดา '.ppd_dl(h((string) ($p['father'] ?? '')), '46mm').'</td></tr>'
-        .'<tr><td>ชื่อ-ชื่อสกุลมารดา '.ppd_dl(h((string) ($p['mother'] ?? '')), '44mm').'</td></tr>'
-        .'</table></td><td style="vertical-align:top;width:31mm"><div class="photo">'.ppd_photo($sid).'</div></td></tr></table>';
-    $page1 = $head.$info1.'<div class="c b" style="font-size:15pt;margin:1.5mm 0 1mm">ผลการเรียนรายวิชา</div><table style="width:100%;border-collapse:separate;border-spacing:1.5mm 0;margin:0 -1.5mm"><tr>'.$colHtml.'</tr></table>'
-        .'<div style="position:absolute;bottom:7mm;left:14mm;right:14mm;font-size:12pt;display:flex;justify-content:space-between"><span>'.h($sc['name']).' · '.h((string) $s['student_id']).' '.h((string) $s['name']).'</span><span>หน้า 1/2</span></div>';
+    /* ---------- หน้า 2 ---------- */
+    $hd2 = $copy ? '<span class="a bd" style="left:27mm;top:21.5mm;font-size:14pt">'.h($code).'</span>'.sprintf($setNo, 21.5, 20.5, 21.5, 20.5) : '';
+    // กิจกรรมพัฒนาผู้เรียน (คอลัมน์ละ 1 ปี)
+    $actYear = [];
+    $acts = array_filter($grades, fn($g) => (int) $g['ctype'] === 9);
+    $hr = act_hours(array_map(fn($g) => (int) $g['id'], $acts));
+    $byT = [];
+    foreach ($acts as $g) {
+        $byT[(int) $g['year']][(int) $g['term']][] = $g;
+    }
+    ksort($byT);
+    $actRes = [];
+    foreach ($byT as $yy => $terms) {
+        ksort($terms);
+        foreach ($terms as $tt => $gs) {
+            $actYear[$yy][] = ['h', 'ปีการศึกษา '.$yy.'  ภาคเรียนที่ '.$tt];
+            foreach ($gs as $g) {
+                $actYear[$yy][] = ['c', (string) $g['course_name'], rp_num($hr[(int) $g['id']] ?? $g['period'], 1), (string) $g['grade']];
+                $actRes[] = (string) $g['grade'];
+            }
+        }
+    }
+    $actTbl = ppd_grid(34, 69.5, 12.2, 4.75, 'กิจกรรม', 'เวลา<br>(ชั่วโมง)', 'ผลการ<br>ประเมิน', ppd_split3($actYear, [12, 12, 12]), 11);
+    $actAll = $actRes ? (array_intersect($actRes, ['มผ', '0', 'ไม่ผ่าน']) ? 'ไม่ผ่าน' : (in_array('', $actRes, true) ? '' : 'ผ่าน')) : '';
 
-    // หน้า 2: สรุปผล
-    [$crB, $crA, $got, $gpax, $sara] = ppd_summary($grades);
-    $sr = '';
+    // หน่วยกิต / รายกลุ่มสาระ
+    $courses = array_filter($grades, fn($g) => (int) $g['ctype'] !== 9);
+    $cr = [1 => [0.0, 0.0], 2 => [0.0, 0.0]];
+    $sara = [];
+    foreach ($courses as $g) {
+        $t = (int) $g['ctype'] === 2 ? 2 : 1;
+        $cr[$t][0] += (float) $g['credit'];
+        if (is_numeric($g['grade']) && (float) $g['grade'] > 0) {
+            $cr[$t][1] += (float) $g['credit'];
+        }
+        $k = preg_match('/^I/i', trim((string) $g['course_code'])) ? 'I' : ppd_sara((string) $g['course_code']);
+        $sara[$k][] = $g;
+    }
+    $gpax = gpa_of($courses);
+    $f1 = fn($v) => number_format((float) $v, 1);
+    $years = pp6_years($s);
+    $skill = $graduated ? ppd_eval_all(ppd_eval('skill', $sid, $years)) : '';
+    $char = $graduated ? ppd_eval_all(ppd_eval('char', $sid, $years)) : '';
+    $pass = $graduated ? 'ผ่าน' : '';
+    $gd = $graduated ? ppd_dparts((string) ($st['date'] ?? '')) : ['', '', ''];
+    $left = $status !== 'ศึกษาอยู่' ? ppd_dparts((string) ($st['date'] ?? '')) : ['', '', ''];
+    $why = $graduated ? ($band === 's' ? 'จบการศึกษาขั้นพื้นฐาน' : 'จบการศึกษาภาคบังคับ') : ($status !== 'ศึกษาอยู่' ? $status : '');
+    $dirDate = ppd_dparts($o['date'] !== '' ? $o['date'] : ($graduated ? (string) ($st['date'] ?? '') : ''));
+
+    $T = 105;
+    $ul = fn($x, $yy, $w, $v, $cls = 's13') => '<span class="a ul '.$cls.'" style="left:'.$x.'mm;top:'.$yy.'mm;width:'.$w.'mm">'.h($v).'</span>';
+    $tx = fn($x, $yy, $v, $cls = 's13 bd', $st2 = '') => '<span class="a '.$cls.'" style="left:'.$x.'mm;top:'.$yy.'mm;'.$st2.'">'.$v.'</span>';
+    $ctr = fn($x, $w, $yy, $v, $cls = 's13 bd') => '<span class="a '.$cls.'" style="left:'.$x.'mm;width:'.$w.'mm;text-align:center;top:'.$yy.'mm">'.$v.'</span>';
+    $b = '<div class="bx" style="left:10mm;top:'.$T.'mm;width:189mm;height:183mm"></div>'
+        .'<div class="vl" style="left:135.5mm;top:'.$T.'mm;height:183mm"></div>'
+        // สรุปผลการประเมิน
+        .$ctr(10, 99, $T + 0.6, 'สรุปผลการประเมิน').$ctr(109, 26.5, $T + 0.6, 'ผลการตัดสิน')
+        .'<div class="vl" style="left:109mm;top:'.$T.'mm;height:41.6mm"></div><div class="hl" style="left:10mm;top:'.($T + 5.8).'mm;width:125.5mm"></div>';
+    $ry = $T + 6.6;
+    $b .= $tx(11.5, $ry, '1.&nbsp; จำนวนหน่วยกิตรายวิชาพื้นฐานที่เรียน').$ul(70, $ry - 0.4, 15, $f1($cr[1][0])).$tx(88, $ry, 'ได้').$ul(94, $ry - 0.4, 14, $f1($cr[1][1])).$ctr(109, 26.5, $ry, $pass, 's13')
+        .$tx(16.5, $ry + 5.6, 'จำนวนหน่วยกิตรายวิชาเพิ่มเติมที่เรียน').$ul(70, $ry + 5.2, 15, $f1($cr[2][0])).$tx(88, $ry + 5.6, 'ได้').$ul(94, $ry + 5.2, 14, $f1($cr[2][1])).$ctr(109, 26.5, $ry + 5.6, $pass, 's13')
+        .$tx(11.5, $ry + 11.2, '2.&nbsp; ผลการประเมินการอ่าน คิดวิเคราะห์ และเขียน').$tx(88, $ry + 11.2, 'ได้').$ul(94, $ry + 10.8, 14, $skill).$ctr(109, 26.5, $ry + 11.2, $skill !== '' ? ($skill === 'ไม่ผ่าน' ? 'ไม่ผ่าน' : 'ผ่าน') : '', 's13')
+        .$tx(11.5, $ry + 16.8, '3.&nbsp; ผลการประเมินคุณลักษณะอันพึงประสงค์').$tx(88, $ry + 16.8, 'ได้').$ul(94, $ry + 16.4, 14, $char).$ctr(109, 26.5, $ry + 16.8, $char !== '' ? ($char === 'ไม่ผ่าน' ? 'ไม่ผ่าน' : 'ผ่าน') : '', 's13')
+        .$tx(11.5, $ry + 22.4, '4.&nbsp; ผลการประเมินกิจกรรมพัฒนาผู้เรียน').$tx(88, $ry + 22.4, 'ได้').$ul(94, $ry + 22, 14, $graduated ? $actAll : '').$ctr(109, 26.5, $ry + 22.4, $graduated ? $actAll : '', 's13')
+        .'<div class="hl" style="left:10mm;top:'.($T + 41.6).'mm;width:125.5mm"></div>'
+        // วันอนุมัติการจบ / ออกจากโรงเรียน
+        .$tx(11, $T + 47.6, 'วันอนุมัติการจบ').$ctr(46, 10, $T + 47.6, h($gd[0]), 's13').$ctr(58, 22, $T + 47.6, h($gd[1] !== '' ? $gd[1] : ($graduated ? '' : '-')), 's13').$ctr(82, 14, $T + 47.6, h($gd[2]), 's13')
+        .$tx(11, $T + 53.2, 'วันออกจากโรงเรียน').$ctr(46, 10, $T + 53.2, h($left[0]), 's13').$ctr(58, 22, $T + 53.2, h($left[1]), 's13').$ctr(82, 14, $T + 53.2, h($left[2]), 's13')
+        .$tx(11, $T + 58.8, 'สาเหตุที่ออกจากโรงเรียน').$ul(52, $T + 58.4, 81, $why).'<div class="hl" style="left:52mm;top:'.($T + 69).'mm;width:81mm"></div>'
+        .'<div class="hl" style="left:10mm;top:'.($T + 70.6).'mm;width:125.5mm"></div>';
+    // ผลการทดสอบระดับชาติ
+    $oy = $T + 70.6;
+    $onetLv = $band === 's' ? 'มัธยมศึกษาปีที่ 6' : ($band === 'p' ? 'ประถมศึกษาปีที่ 6' : 'มัธยมศึกษาปีที่ 3');
+    $b .= $ctr(10, 125.5, $oy + 0.6, 'ผลการทดสอบระดับชาติ').$tx(10.5, $oy + 6, 'O-NET ระดับชั้น'.$onetLv, 's13');
+    foreach ([['ภาษาไทย', 'สุขศึกษา ฯ'], ['คณิตศาสตร์', 'ศิลปะ'], ['วิทยาศาสตร์', 'การงานอาชีพ ฯ'], ['สังคมศึกษาฯ', 'ภาษาอังกฤษ']] as $i => [$s1, $s2]) {
+        $yy = $oy + 11.8 + $i * 5.6;
+        $b .= $tx(10.5, $yy, $s1, 's12').$tx(28, $yy, 'คะแนนเต็ม', 's12').$tx(48, $yy, '100', 's12').$tx(54, $yy, 'ได้', 's12').$ul(59, $yy - 0.6, 10, '', 's12')
+            .$tx(72, $yy, $s2, 's12').$tx(97, $yy, 'คะแนนเต็ม', 's12').$tx(117, $yy, '100', 's12').$tx(123, $yy, 'ได้', 's12').$ul(127.5, $yy - 0.6, 7.5, '', 's12');
+    }
+    $b .= '<div class="hl" style="left:10mm;top:'.($oy + 33.6).'mm;width:125.5mm"></div>';
+    // สัดส่วนผลการเรียนและผลการทดสอบระดับชาติ
+    $py = $oy + 33.6;
+    $g80 = $gpax === null ? null : round($gpax * 0.8, 2);
+    $b .= $ctr(10, 125.5, $py + 0.4, 'สัดส่วนผลการเรียนและผลการทดสอบระดับชาติ')
+        .$tx(10.5, $py + 6, '1. ร้อยละ', 's12 bd').$tx(25, $py + 6, '80', 's12').$tx(32, $py + 6, 'ของผลการเรียนเฉลี่ยตลอดหลักสูตร', 's12 bd').$tx(100, $py + 6, '=', 's12').$ul(110, $py + 5.4, 17, $g80 === null ? '' : number_format($g80, 2), 's12')
+        .$tx(10.5, $py + 11.4, '2. ร้อยละ', 's12 bd').$tx(25, $py + 11.4, '20', 's12').$tx(32, $py + 11.4, 'ของผลการทดสอบทางการศึกษาระดับชาติขั้นพื้นฐาน', 's12 bd').$tx(100, $py + 11.4, '=', 's12').$ul(110, $py + 10.8, 17, $g80 === null ? '' : '0.00', 's12')
+        .$tx(10.5, $py + 16.8, '3. ผลการเรียนเฉลี่ยรวม', 's12 bd').$tx(100, $py + 16.8, '=', 's12').$ul(110, $py + 16.2, 17, $g80 === null ? '' : number_format($g80, 2), 's12')
+        .'<div class="hl" style="left:10mm;top:'.($py + 23.4).'mm;width:125.5mm"></div>';
+    // เกณฑ์การประเมินของสถานศึกษา
+    $ky = $py + 23.4;
+    $crit = $band === 's' ? ['ผู้เรียนเรียนรายวิชาพื้นฐานและเพิ่มเติม โดยเป็นรายวิชาพื้นฐาน 41 หน่วยกิต และรายวิชาเพิ่มเติมตามที่สถานศึกษากำหนด',
+        'ผู้เรียนต้องได้หน่วยกิตตลอดหลักสูตรไม่น้อยกว่า 77 หน่วยกิต รายวิชาพื้นฐาน 41 หน่วยกิตและรายวิชาเพิ่มเติมไม่น้อยกว่า 36 หน่วยกิต']
+        : ($band === 'p' ? ['ผู้เรียนเรียนรายวิชาพื้นฐานและรายวิชา/กิจกรรมเพิ่มเติม ตามโครงสร้างเวลาเรียนที่หลักสูตรแกนกลางฯ กำหนด', 'ผู้เรียนต้องมีผลการประเมินรายวิชาพื้นฐานผ่านเกณฑ์การประเมินตามที่สถานศึกษากำหนด']
+        : ['ผู้เรียนเรียนรายวิชาพื้นฐานและเพิ่มเติม 81 หน่วยกิต รายวิชาพื้นฐาน 66 หน่วยกิต และรายวิชาเพิ่มเติม 15 หน่วยกิต',
+        'ผู้เรียนต้องได้หน่วยกิตตลอดหลักสูตรไม่น้อยกว่า 77 หน่วยกิต รายวิชาพื้นฐาน 66 หน่วยกิตและรายวิชาเพิ่มเติมไม่น้อยกว่า 11 หน่วยกิต']);
+    $crit = array_merge($crit, ['ผู้เรียนมีผลการประเมินการอ่าน คิดวิเคราะห์ และเขียน ผ่านเกณฑ์การประเมินในระดับดีเยี่ยม/ดี/ผ่าน', 'ผู้เรียนมีผลการประเมินคุณลักษณะอันพึงประสงค์ ผ่านเกณฑ์การประเมินในระดับดีเยี่ยม/ดี/ผ่าน',
+        'ผู้เรียนเข้าร่วมกิจกรรมพัฒนาผู้เรียน โดยมีเวลาเข้าร่วมกิจกรรมปีละ 120 ชั่วโมง และได้ผลการประเมิน "ผ" ทุกกิจกรรม']);
+    $b .= $ctr(10, 125.5, $ky + 0.6, 'เกณฑ์การประเมินของสถานศึกษา').$tx(10.5, $ky + 6.2, 'เกณฑ์การจบการศึกษาระดับ'.h($levelName), 's12 bd');
+    foreach ($crit as $i => $c) {
+        $b .= $tx(13, $ky + 11.4 + $i * 4.4, ($i + 1).'.&nbsp; '.h($c), 's9');
+    }
+    $b .= $tx(10.5, $ky + 33.6, 'คำอธิบายเกณฑ์ ผลการประเมินรายวิชา', 's12 bd');
+    $leg = [['4', 'ดีเยี่ยม', '2.5', 'ค่อนข้างดี', '1', 'ผ่านเกณฑ์ขั้นต่ำ', 'ผ', 'ผ่าน'], ['3.5', 'ดีมาก', '2', 'ปานกลาง', '0', 'ต่ำกว่าเกณฑ์', 'มผ', 'ไม่ผ่าน'], ['3', 'ดี', '1.5', 'พอใช้', 'ร', 'รอการตัดสินผลการเรียน', '', '']];
+    foreach ($leg as $i => $r) {
+        $yy = $ky + 38.6 + $i * 4.3;
+        foreach ([13, 43, 73, 105] as $j => $x) {
+            if ($r[$j * 2] !== '') {
+                $b .= $tx($x, $yy, h($r[$j * 2]), 's9', 'width:6mm;text-align:center').$tx($x + 6.5, $yy, 'หมายถึง&nbsp; '.h($r[$j * 2 + 1]), 's9');
+            }
+        }
+    }
+    // ขวา: รายกลุ่มสาระ
+    $X = 135.5;
+    $b .= '<div class="vl" style="left:181.4mm;top:'.$T.'mm;height:76.3mm"></div><div class="vl" style="left:190.3mm;top:'.$T.'mm;height:76.3mm"></div>'
+        .'<div class="a s13 bd" style="left:'.$X.'mm;width:45.9mm;top:'.$T.'mm;height:17.4mm;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.35;white-space:normal">กลุ่มสาระการเรียนรู้/<br>การศึกษาค้นคว้าด้วยตนเอง</div>'
+        .'<span class="a bd" style="left:181.4mm;width:8.9mm;top:'.$T.'mm;height:17.4mm;display:flex;align-items:center;justify-content:center"><span style="writing-mode:vertical-rl;transform:rotate(180deg);font-size:10.5pt;line-height:1;text-align:center">หน่วยกิต<br>รวม</span></span>'
+        .'<span class="a bd" style="left:190.3mm;width:8.7mm;top:'.$T.'mm;height:17.4mm;display:flex;align-items:center;justify-content:center"><span style="writing-mode:vertical-rl;transform:rotate(180deg);font-size:10.5pt;line-height:1;text-align:center">ผลการเรียน<br>เฉลี่ย</span></span>'
+        .'<div class="hl" style="left:'.$X.'mm;top:'.($T + 17.4).'mm;width:63.5mm"></div>';
     $i = 0;
-    foreach ($sara as $k => [$b, $a, $gpa]) {
-        if ($k === '' && !$b && !$a) {
-            continue;
-        }
-        $sr .= '<tr><td class="c">'.(++$i).'</td><td>'.h(PPD_SARA[$k] ?? 'อื่น ๆ').'</td><td class="c">'.($b ? rp_num($b, 1) : '-').'</td><td class="c">'.($a ? rp_num($a, 1) : '-').'</td><td class="c">'.($gpa === null ? '-' : number_format($gpa, 2)).'</td></tr>';
+    foreach (PPD_SARA + ['I' => PPD_IS] as $k => $name) {
+        $gs = $sara[$k] ?? [];
+        $c = array_sum(array_map(fn($g) => (float) $g['credit'], $gs));
+        $gp = gpa_of($gs);
+        $yy = $T + 18.8 + $i++ * 5.68;
+        $b .= $tx($X + 2.5, $yy, h($name), 's12 bd').$ctr(181.4, 8.9, $yy, $gs ? $f1($c) : '', 's12').$ctr(190.3, 8.7, $yy, $gp === null ? '' : number_format($gp, 2), 's12');
     }
-    $acts = ppd_acts($grades);
-    $ar = '';
-    foreach ($acts as [$n, $hrs, $res]) {
-        $ar .= '<tr><td>'.h($n).'</td><td class="c">'.($hrs ? rp_num($hrs, 0) : '-').'</td><td class="c">'.h($res ?: '-').'</td></tr>';
-    }
-    if ($ar === '') {
-        $ar = '<tr><td>&nbsp;</td><td></td><td></td></tr>';
-    }
-    $skill = ppd_eval_all(ppd_eval('skill', $sid, $years));
-    $char = ppd_eval_all(ppd_eval('char', $sid, $years));
-    $graduated = in_array($status, GRAD_STATUS, true);
-    $actPass = $acts && !in_array('ไม่ผ่าน', array_column($acts, 2), true) && !in_array('', array_column($acts, 2), true);
-    $lv = ['ดีเยี่ยม' => 'ดีเยี่ยม', 'ดี' => 'ดี', 'ผ่าน' => 'ผ่าน', 'ไม่ผ่าน' => 'ไม่ผ่าน'];
-    $dot = fn($v) => $v !== '' ? h($v) : '-';
-    $page2 = '<div class="code">ปพ.1 : '.PPD_CODE[$band].'</div><div class="c b" style="font-size:18pt;margin-top:4mm">สรุปผลการประเมิน</div>'
-        .'<div style="font-size:14pt;margin:1mm 0 2mm" class="c">'.h($s['name']).' เลขประจำตัวนักเรียน '.h((string) $s['student_id']).' '.h($sc['name']).'</div>'
-        .'<table style="width:100%"><tr><td style="width:56%;vertical-align:top;padding-right:3mm">'
-        .'<table class="bt sm" style="width:100%"><tr><th rowspan="2" style="width:9mm">ที่</th><th rowspan="2">กลุ่มสาระการเรียนรู้</th><th colspan="2">หน่วยกิต</th><th rowspan="2" style="width:20mm">ผลการเรียน<br>เฉลี่ย</th></tr><tr><th style="width:17mm">พื้นฐาน</th><th style="width:17mm">เพิ่มเติม</th></tr>'
-        .$sr.'<tr><td colspan="2" class="r b">รวม</td><td class="c b">'.rp_num($crB, 1).'</td><td class="c b">'.rp_num($crA, 1).'</td><td class="c b">'.($gpax === null ? '-' : number_format($gpax, 2)).'</td></tr></table>'
-        .'<div class="b" style="margin-top:3mm;font-size:15pt">ผลการประเมินกิจกรรมพัฒนาผู้เรียน</div><table class="bt sm" style="width:100%"><tr><th>กิจกรรม</th><th style="width:18mm">เวลา (ชม.)</th><th style="width:20mm">ผลการประเมิน</th></tr>'.$ar.'</table>'
-        .'</td><td style="vertical-align:top">'
-        .'<table class="bt sm" style="width:100%"><tr><th colspan="2">ผลการตัดสิน</th></tr>'
-        .'<tr><td>หน่วยกิตที่เรียน</td><td class="c" style="width:26mm">'.rp_num($crB + $crA, 1).'</td></tr>'
-        .'<tr><td>หน่วยกิตที่ได้</td><td class="c">'.rp_num($got, 1).'</td></tr>'
-        .'<tr><td>ผลการเรียนเฉลี่ยตลอดหลักสูตร</td><td class="c b">'.($gpax === null ? '-' : number_format($gpax, 2)).'</td></tr>'
-        .'<tr><td>ผลการประเมินการอ่าน คิดวิเคราะห์และเขียน</td><td class="c">'.$dot($lv[$skill] ?? '').'</td></tr>'
-        .'<tr><td>ผลการประเมินคุณลักษณะอันพึงประสงค์</td><td class="c">'.$dot($lv[$char] ?? '').'</td></tr>'
-        .'<tr><td>ผลการประเมินกิจกรรมพัฒนาผู้เรียน</td><td class="c">'.($acts ? ($actPass ? 'ผ่าน' : (in_array('ไม่ผ่าน', array_column($acts, 2), true) ? 'ไม่ผ่าน' : '-')) : '-').'</td></tr>'
-        .'</table>'
-        .'<table class="bt sm" style="width:100%;margin-top:3mm"><tr><th colspan="2">การจบหลักสูตร / การออกจากโรงเรียน</th></tr>'
-        .'<tr><td style="width:44%">ผลการตัดสิน</td><td>'.($graduated ? 'จบหลักสูตร'.h($levelName) : ($status === 'ศึกษาอยู่' || $status === '' ? 'กำลังศึกษาอยู่ชั้น '.h($lastCls) : '-')).'</td></tr>'
-        .'<tr><td>วันอนุมัติการจบ</td><td>'.($graduated ? h(ppd_thdate((string) ($st['date'] ?? ''))) : '-').'</td></tr>'
-        .'<tr><td>สาเหตุการออก</td><td>'.($graduated ? 'จบการศึกษา' : ($status !== '' && $status !== 'ศึกษาอยู่' ? h($status).($st['date'] ?? '' ? ' ('.h(ppd_thdate((string) $st['date'])).')' : '') : '-')).'</td></tr>'
-        .'<tr><td>วุฒิการศึกษา</td><td>'.($graduated ? ($band === 's' ? 'มัธยมศึกษาตอนปลาย' : ($band === 'j' ? 'การศึกษาภาคบังคับ' : 'ประถมศึกษา')) : '-').'</td></tr>'
-        .'</table></td></tr></table>'
-        .'<div class="b" style="margin-top:4mm;font-size:15pt">หมายเหตุ</div><div style="font-size:13pt;line-height:1.25">1. ผลการเรียน ๔ = ดีเยี่ยม ๓.๕ = ดีมาก ๓ = ดี ๒.๕ = ค่อนข้างดี ๒ = ปานกลาง ๑.๕ = พอใช้ ๑ = ผ่านเกณฑ์ขั้นต่ำ ๐ = ต่ำกว่าเกณฑ์ ร = รอการตัดสิน มส = ไม่มีสิทธิ์เข้ารับการวัดผลปลายภาค<br>'
-        .'2. ผลการประเมินการอ่าน คิดวิเคราะห์และเขียน และคุณลักษณะอันพึงประสงค์ มี 4 ระดับ คือ ดีเยี่ยม ดี ผ่าน และไม่ผ่าน / ผลการประเมินกิจกรรมพัฒนาผู้เรียน มี 2 ระดับ คือ ผ่าน และไม่ผ่าน</div>'
-        .'<div style="margin-top:4mm;font-size:15pt">ออกให้ ณ วันที่ '.ppd_dl(h(ppd_thdate($issue)), '50mm').'</div>'
-        .ppd_signs_reg_dir()
-        .'<div style="position:absolute;bottom:7mm;left:14mm;right:14mm;font-size:12pt;display:flex;justify-content:space-between"><span>'.h($sc['name']).' · '.h((string) $s['student_id']).' '.h((string) $s['name']).'</span><span>หน้า 2/2</span></div>';
+    $b .= '<div class="hl" style="left:'.$X.'mm;top:'.($T + 70.4).'mm;width:63.5mm"></div>'
+        .$tx($X + 2.5, $T + 71, 'ผลการเรียนเฉลี่ยตลอดหลักสูตร', 's12 bd').$ctr(181.4, 8.9, $T + 71, $courses ? $f1($cr[1][0] + $cr[2][0]) : '', 's12').$ctr(190.3, 8.7, $T + 71, $gpax === null ? '' : number_format($gpax, 2), 's12')
+        .'<div class="hl" style="left:'.$X.'mm;top:'.($T + 76.3).'mm;width:63.5mm"></div>'
+        // ลงนาม
+        .$tx(140, $T + 88.4, '(', 's13').$ul(144, $T + 88, 47, $sign(registrar_name())).$tx(193, $T + 88.4, ')', 's13').$ctr(140, 55, $T + 94, 'นายทะเบียน', 's13')
+        .$tx(140, $T + 122, '(', 's13').$ul(144, $T + 121.6, 47, $sign(rpt_signer('ผู้อำนวยการ'))).$tx(193, $T + 122, ')', 's13')
+        .$tx(141, $T + 127.6, $copy ? 'ผู้อำนวยการโรงเรียน' : 'ผู้อำนวยการ', 's13')
+        .$tx(141, $T + 133.4, 'วันที่', 's13').$ul(150, $T + 133, 11, $sign($dirDate[0])).$ul(162, $T + 133, 20, $sign($dirDate[1])).$ul(183, $T + 133, 13, $sign($dirDate[2]))
+        // หมายเหตุ
+        .'<div class="hl" style="left:'.$X.'mm;top:'.($T + 141).'mm;width:63.5mm"></div>'
+        .$tx($X + 1, $T + 143, 'หมายเหตุ', 's13 bd')
+        .'<div class="a s12" style="left:'.($X + 3).'mm;top:'.($T + 149).'mm;width:58mm;white-space:normal;line-height:1.25">'.h($o['note']).'</div>'
+        .($copy ? '<div class="a s12 bd" style="left:'.($X + 1).'mm;top:'.($T + 172.4).'mm;width:62mm;white-space:normal;line-height:1.3">เอกสารฉบับนี้เป็นเอกสารคู่ฉบับของเอกสารต้นฉบับ<br>ชุดที่&nbsp; '.h($o['set']).'&nbsp; เลขที่&nbsp; '.h($o['no']).'</div>' : '');
+    $page2 = $hd2.'<div class="a bd" style="left:10mm;width:189mm;text-align:center;top:28.4mm;font-size:14pt">ผลการประเมินกิจกรรมพัฒนาผู้เรียน</div>'.$actTbl.$b;
     return [$page1, $page2];
 }
 

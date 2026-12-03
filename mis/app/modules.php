@@ -33,7 +33,7 @@ function academic_menu(): array
         'เกณฑ์ประเมินผล' => ['att_type' => 'ประเภทการเข้าชั้นเรียน', 'grade_scale' => 'กำหนดระดับผลการเรียน', 'rtw_crit' => 'เกณฑ์ประเมินการอ่าน คิดวิเคราะห์ฯ', 'char_crit' => 'เกณฑ์ประเมินคุณลักษณะฯ'],
         'รายงานผลการเรียน' => ['att_sum' => 'สรุปผลบันทึกเวลาเรียน', 'score_sum' => 'สรุปคะแนนสอบรายวิชา', 'activity' => 'สรุปผลประเมินกิจกรรมพัฒนาผู้เรียน', 'char_sum' => 'สรุปคะแนนคุณลักษณะฯ',
             'rtw_sum' => 'สรุปคะแนนการอ่าน คิดวิเคราะห์ฯ', 'grade_report' => 'ผลการเรียนแบบแยกห้องเรียน', 'grade_person' => 'ผลการเรียนแบบรายบุคคล', 'grade_edit' => 'บันทึกผลการเรียนรายบุคคล (ย้อนหลัง/ปัจจุบัน)', 'grade_room' => 'บันทึก/นำเข้าคะแนนรวมทั้งห้อง (ย้อนหลังได้)'],
-        'หลักฐานการศึกษา' => ['pp1' => 'ระเบียนแสดงผลการเรียน (ปพ.1)', 'pp2' => 'วุฒิการศึกษา (ปพ.2)', 'pp3' => 'รายงานผู้สำเร็จการศึกษา (ปพ.3)', 'pp5' => 'สมุดบันทึกพัฒนาคุณภาพฯ (ปพ.5)',
+        'หลักฐานการศึกษา' => ['pp1' => 'ระเบียนแสดงผลการเรียน (ปพ.1)', 'pp2' => 'วุฒิการศึกษา (ปพ.2)', 'pp3' => 'รายงานผู้สำเร็จการศึกษา (ปพ.3)', 'pp4' => 'ผลการประเมินคุณลักษณะอันพึงประสงค์ (ปพ.4)', 'pp5' => 'สมุดบันทึกพัฒนาคุณภาพฯ (ปพ.5)',
             'pp6' => 'สมุดรายงานผลการพัฒนาฯ (ปพ.6)', 'pp7' => 'ใบรับรองผลการศึกษา (ปพ.7)'],
         'แจ้งผลสอบ' => ['exam_result' => 'ประกาศผลสอบประจำรายวิชา', 'under80' => 'แจ้งรายชื่อนักเรียนไม่มีสิทธิ์สอบ', 'fail_list' => 'รายชื่อนักเรียนติด 0 ร มผ มส', 'remedial' => 'แจ้งผลการสอบแก้ตัว',
             'top10' => 'จัดอันดับท็อปเท็นรายวิชา', 'gpa_rank' => 'จัดลำดับเกรดเฉลี่ย (GPA)'],
@@ -603,23 +603,9 @@ function adm_grade_person(bool $post)
 
 /* ---------------------------------------------------------------- หลักฐานการศึกษา */
 
-function pp_pick(string $option, string $note): string
-{
-    return '<form method="get" target="_blank" style="width:983px;margin:0 auto 10px;text-align:left"><input type="hidden" name="module" value="admin"/><input type="hidden" name="option" value="'.$option.'"/><input type="hidden" name="print" value="1"/><span class="search">นักเรียน '
-        .sel('student', ['' => '- เลือกนักเรียน -'] + student_options(), '', 'style="width:450px;height:25px"').' <input type="submit" value="พิมพ์" class="general radius" style="height:25px"/></span><div style="clear:both"></div></form>'
-        .'<p style="width:983px;margin:0 auto;text-align:left" class="gray_12">'.$note.'</p>';
-}
-
 function doc_head(string $title, string $code): string
 {
     return '<div style="text-align:right;font-size:12px">'.h($code).'</div><div style="text-align:center"><img src="'.logo_url().'" style="height:70px"/><h1>'.h($title).'</h1><h2>'.h(cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา')).'</h2><div style="font-size:13px">'.h(school_address(true)).'</div></div>';
-}
-
-function student_info_table(array $s): string
-{
-    return '<table style="margin-top:10px"><tr><td>ชื่อ-นามสกุล <b>'.h($s['name']).'</b></td><td>เลขประจำตัวนักเรียน <b>'.h($s['student_id']).'</b></td></tr>'
-        .'<tr><td>เลขประจำตัวประชาชน '.h($s['id_card'] ?: '-').'</td><td>วันเกิด '.(!empty($s['birthday']) && $s['birthday'] !== '0000-00-00' ? th_date($s['birthday'], ' ') : '-').'</td></tr>'
-        .'<tr><td>ชั้น '.h(class_room_short($s['class'], $s['room'])).'</td><td>ผู้ปกครอง '.h($s['parent'] ?: '-').'</td></tr></table>';
 }
 
 function signs(array $who): string
@@ -633,60 +619,7 @@ function signs(array $who): string
     return $o.'</tr></table>';
 }
 
-function adm_pp1(bool $post)
-{
-    if (isset($_GET['print']) && ($s = student_head((int) ($_GET['student'] ?? 0)))) {
-        print_page('ปพ.1', doc_head('ระเบียนแสดงผลการเรียน', 'ปพ.1').student_info_table($s).str_replace('class="mis-gt"', '', grade_table(student_grades((int) $s['id']))).signs(['นายทะเบียน', 'ผู้อำนวยการโรงเรียน']));
-        return null;
-    }
-    return pp_pick('pp1', 'พิมพ์ระเบียนแสดงผลการเรียนทุกภาคเรียนจากผลการเรียนที่บันทึกในระบบ พร้อมผลการเรียนเฉลี่ยสะสม');
-}
-
-function adm_pp2(bool $post)
-{
-    if (isset($_GET['print']) && ($s = student_head((int) ($_GET['student'] ?? 0)))) {
-        $gpa = gpax_current(student_grades((int) $s['id']), $s['class']);
-        print_page('ปพ.2', '<div style="border:6px double #0F5A9C;padding:30px;text-align:center">'.doc_head('ประกาศนียบัตร', 'ปพ.2')
-            .'<p style="font-size:18px;margin-top:20px">ให้ไว้เพื่อแสดงว่า</p><p style="font-size:26px"><b>'.h($s['name']).'</b></p>'
-            .'<p style="font-size:16px">เลขประจำตัวนักเรียน '.h($s['student_id']).' ได้สำเร็จการศึกษาตามหลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน<br>ระดับชั้น '.h(cat('class', $s['class'])).' ผลการเรียนเฉลี่ยสะสม '.($gpa === null ? '-' : number_format($gpa, 2)).'</p>'
-            .'<p>ให้ไว้ ณ วันที่ '.th_date('', ' ').'</p>'.signs(['ผู้อำนวยการโรงเรียน']).'</div>');
-        return null;
-    }
-    return pp_pick('pp2', 'พิมพ์ประกาศนียบัตร (วุฒิการศึกษา) ของนักเรียนที่สำเร็จการศึกษา');
-}
-
-function adm_pp3(bool $post)
-{
-    $sids = array_keys(array_filter(student_status(), fn($d) => in_array($d['status'] ?? '', GRAD_STATUS, true)));
-    $rows = '';
-    $html = '';
-    if ($sids) {
-        foreach (q('SELECT S.*, U.`name` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`id` IN ('.implode(',', $sids).') ORDER BY S.`class`, S.`room`, S.`number`') as $i => $s) {
-            $gpa = gpax_current(student_grades((int) $s['id']), $s['class']);
-            $g = $gpa === null ? '-' : number_format($gpa, 2);
-            $rows .= zrow([$i + 1, h($s['student_id']), name_nbsp($s['name']), h(class_room_short($s['class'], $s['room'])), [$g, ' align="center"']], $i);
-            $html .= '<tr><td class="c">'.($i + 1).'</td><td>'.h($s['student_id']).'</td><td>'.h($s['name']).'</td><td>'.h(class_room_short($s['class'], $s['room'])).'</td><td class="c">'.$g.'</td></tr>';
-        }
-    }
-    if (isset($_GET['print'])) {
-        print_page('ปพ.3', doc_head('รายงานผู้สำเร็จการศึกษา', 'ปพ.3').'<table><tr><th>ที่</th><th>เลขประจำตัว</th><th>ชื่อ-นามสกุล</th><th>ชั้น</th><th>GPAX</th></tr>'.($html ?: '<tr><td colspan="5" class="c">-</td></tr>').'</table>'.signs(['นายทะเบียน', 'ผู้อำนวยการโรงเรียน']));
-        return null;
-    }
-    return list_table('รายงานผู้สำเร็จการศึกษา (นักเรียนที่มีสถานภาพจบการศึกษา)', ['#', 'รหัสนร.', 'ชื่อ-นามสกุล', 'ชั้น', ['GPAX', ' style="text-align:center"']], $rows, count($sids).' คน', btn('กำหนดสถานะนักเรียน', a_url('sstatus'), 'edit').' '.print_btn(a_url('pp3', '&print=1')));
-}
-
-function adm_pp7(bool $post)
-{
-    if (isset($_GET['print']) && ($s = student_head((int) ($_GET['student'] ?? 0)))) {
-        $gpa = gpax_current(student_grades((int) $s['id']), $s['class']);
-        $st = student_status()[(int) $s['id']]['status'] ?? 'ศึกษาอยู่';
-        print_page('ปพ.7', doc_head('ใบรับรองผลการศึกษา', 'ปพ.7').student_info_table($s)
-            .'<p style="text-indent:50px;margin-top:20px;font-size:15px">'.h(cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา')).' ขอรับรองว่า '.h($s['name']).' '.(in_array($st, GRAD_STATUS, true) ? 'ได้สำเร็จการศึกษา' : 'กำลังศึกษาอยู่').'ในระดับชั้น '.h(cat('class', $s['class']))
-            .' ภาคเรียนที่ '.h(explode('/', yt())[1]).' ปีการศึกษา '.h(explode('/', yt())[0]).' มีผลการเรียนเฉลี่ยสะสม '.($gpa === null ? '-' : number_format($gpa, 2)).'</p><p style="text-indent:50px">ให้ไว้ ณ วันที่ '.th_date('', ' ').'</p>'.signs(['ผู้อำนวยการโรงเรียน']));
-        return null;
-    }
-    return pp_pick('pp7', 'พิมพ์ใบรับรองผลการศึกษา (รับรองสถานภาพนักเรียนและผลการเรียนเฉลี่ยสะสม)');
-}
+/* ปพ.1 ปพ.2 ปพ.3 ปพ.4 ปพ.7 รูปแบบทางการ: ppdocs.php */
 
 /* ---------------------------------------------------------------- แจ้งผลสอบ */
 

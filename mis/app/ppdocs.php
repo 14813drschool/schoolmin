@@ -812,24 +812,41 @@ function ppd_pp4(array $s): string
         .'<div style="margin-top:6mm;font-size:15pt" class="c">ออกให้ ณ วันที่ '.h(ppd_thdate(date('Y-m-d'))).'</div>';
 }
 
-/* ================================================================ ปพ.7 ใบรับรองผลการศึกษา */
+/* ================================================================ ปพ.7 ใบรับรองผลการเรียน
+ * ตามแบบที่โรงเรียนใช้ (โลโก้โรงเรียน ไม่ใช้ตราครุฑ) ตำแหน่งเป็นมิลลิเมตรบนกระดาษ A4
+ */
 
 function adm_pp7(bool $post)
 {
     if (isset($_GET['print'])) {
+        $o = [
+            'no' => mb_substr(trim((string) ($_GET['no'] ?? '')), 0, 20),
+            'l1' => mb_substr(trim((string) ($_GET['l1'] ?? '')), 0, 120),
+            'l2' => mb_substr(trim((string) ($_GET['l2'] ?? '')), 0, 120),
+            'l3' => mb_substr(trim((string) ($_GET['l3'] ?? '')), 0, 120),
+            'date' => ppd_date('idate', date('Y-m-d')),
+            'valid' => max(0, min(999, (int) ($_GET['valid'] ?? 120))),
+        ];
         $pages = [];
         foreach (ppd_students() as $s) {
-            $pages[] = ppd_pp7($s);
+            $pages[] = ppd_pp7($s, $o);
+            // เลขที่ถัดไป: เพิ่มตัวเลขชุดแรก (1/2569 -> 2/2569, 0001 -> 0002)
+            $o['no'] = preg_replace_callback('/\d+/', fn($m) => str_pad((string) ((int) $m[0] + 1), strlen($m[0]), '0', STR_PAD_LEFT), $o['no'], 1);
         }
-        ppd_print('ปพ.7 ใบรับรองผลการศึกษา', $pages, false, '.pg{padding:14mm 18mm}.p7{font-size:17pt;line-height:1.75;margin-top:5mm}.p7 div{white-space:nowrap}.p7 .dl{line-height:1.1}');
+        ppd_print('ปพ.7 ใบรับรองผลการเรียน', $pages, false, ppd_pp1_css().'.p7 .a{font-size:15pt}.p7 .ul{height:5.6mm;line-height:6.2mm;padding:0 1mm;overflow:hidden;white-space:nowrap}');
     }
-    return ppd_pick('pp7', 'ใบรับรองผลการศึกษา (ปพ.7)', 'พิมพ์ตามแบบ ปพ.7 รับรองสถานภาพนักเรียน (กำลังศึกษา / สำเร็จการศึกษา / ออกจากโรงเรียน) และผลการเรียนเฉลี่ยสะสม',
-        ppd_opt_row('ออกให้เพื่อ', '<input type="text" name="purpose" value="" placeholder="เช่น ใช้ศึกษาต่อ / ขอทุนการศึกษา" class="general radius" style="width:360px;height:24px"/>')
-        .ppd_opt_row('ให้ไว้ ณ วันที่', ppd_date_in('idate', date('Y-m-d')))
-        .ppd_opt_row('อายุใบรับรอง', '<input type="number" name="valid" value="120" min="0" max="999" class="general radius" style="width:70px;height:24px"/> วัน นับแต่วันที่ออก <span class="gray_12">(0 = ไม่ระบุ)</span>'), true);
+    $in = fn($n, $v, $w, $ph = '') => '<input type="text" name="'.$n.'" value="'.h($v).'" placeholder="'.h($ph).'" class="general radius" style="width:'.$w.'px;height:24px"/>';
+    return ppd_pick('pp7', 'ใบรับรองผลการเรียน (ปพ.7)', 'พิมพ์ตามแบบใบรับรองผลการเรียนของโรงเรียน (โลโก้โรงเรียน) — บรรทัดที่ 1 เว้นว่างได้ ระบบใส่สถานภาพให้อัตโนมัติ (กำลังศึกษาอยู่ในระดับชั้น… / สำเร็จการศึกษา… / ออกจากโรงเรียน…) '
+        .'— ชื่อบิดา มารดา สัญชาติ ศาสนา ดึงจาก "บันทึกข้อมูล ปพ.6"',
+        ppd_opt_row('เลขที่', $in('no', '', 120, '1/'.cur_term()[0]).' <span class="gray_12">พิมพ์ทั้งห้อง เลขที่จะเพิ่มทีละ 1 (เช่น 1/'.cur_term()[0].', 2/'.cur_term()[0].' …) เว้นว่างได้</span>')
+        .ppd_opt_row('บรรทัดที่ 1', $in('l1', '', 520, 'เว้นว่าง = สถานภาพอัตโนมัติ เช่น กำลังศึกษาอยู่ในระดับชั้นมัธยมศึกษาปีที่ 4'))
+        .ppd_opt_row('บรรทัดที่ 2', $in('l2', 'มีความประพฤติดี เรียบร้อย', 520))
+        .ppd_opt_row('บรรทัดที่ 3', $in('l3', '', 520, 'เช่น เป็นนักดนตรีของโรงเรียน / ออกให้เพื่อใช้ศึกษาต่อ'))
+        .ppd_opt_row('ออกให้ ณ วันที่', ppd_date_in('idate', date('Y-m-d')))
+        .ppd_opt_row('อายุใบรับรอง', '<input type="number" name="valid" value="120" min="0" max="999" class="general radius" style="width:70px;height:24px"/> วัน นับแต่วันที่ออกให้ <span class="gray_12">(0 = ไม่พิมพ์หมายเหตุ)</span>'), true);
 }
 
-function ppd_pp7(array $s): string
+function ppd_pp7(array $s, array $o): string
 {
     $sid = (int) $s['id'];
     $sc = ppd_school();
@@ -837,39 +854,50 @@ function ppd_pp7(array $s): string
     $p = pp6_person($s);
     $st = student_status()[$sid] ?? [];
     $status = (string) (($st['status'] ?? '') ?: 'ศึกษาอยู่');
-    $grades = ppd_band_grades($s);
-    [$crB, $crA, $got, $gpax] = ppd_summary($grades);
-    $issue = ppd_date('idate', date('Y-m-d'));
-    $purpose = mb_substr(trim((string) ($_GET['purpose'] ?? '')), 0, 120);
-    $valid = max(0, min(999, (int) ($_GET['valid'] ?? 120)));
-    $info = stinfo($sid);
-    [$cy, $ct] = cur_term();
+    [$pre, $fn, $sn] = pp6_name_parts((string) $s['name']);
     if (in_array($status, GRAD_STATUS, true)) {
-        $stat = 'ได้สำเร็จ'.($band === 's' ? 'การศึกษาระดับมัธยมศึกษาตอนปลาย' : 'การศึกษาภาคบังคับ').' ตามหลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน เมื่อวันที่ '.ppd_dl(h(ppd_thdate((string) ($st['date'] ?? ''))), '45mm');
+        $auto = 'สำเร็จการศึกษา'.($band === 's' ? 'ระดับมัธยมศึกษาตอนปลาย' : 'ภาคบังคับ').(($st['date'] ?? '') !== '' ? ' เมื่อวันที่ '.ppd_thdate((string) $st['date']) : '');
     } elseif ($status === 'ศึกษาอยู่') {
-        $stat = 'ปัจจุบันกำลังศึกษาอยู่ชั้น '.ppd_dl(h(class_room_full((int) $s['class'], (int) $s['room'])), '40mm').' ภาคเรียนที่ '.ppd_dl((string) $ct, '10mm').' ปีการศึกษา '.ppd_dl((string) $cy, '15mm');
+        $auto = 'กำลังศึกษาอยู่ในระดับชั้น'.cat('class', $s['class']);
     } else {
-        $stat = 'ได้ออกจากโรงเรียนเมื่อวันที่ '.ppd_dl(h(ppd_thdate((string) ($st['date'] ?? ''))), '45mm').' เนื่องจาก '.ppd_dl(h($status), '30mm');
+        $auto = 'ออกจากโรงเรียน'.(($st['date'] ?? '') !== '' ? 'เมื่อวันที่ '.ppd_thdate((string) $st['date']) : '').' เนื่องจาก'.$status;
     }
-    $bd = !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? explode(' ', th_date((string) $s['birthday'], ' ')) : ['', '', ''];
-    return '<div class="no">เลขที่ '.ppd_dl('', '28mm').'</div><div class="code">ปพ.7</div>'
-        .'<div style="margin-top:4mm">'.ppd_garuda(26).'</div><div class="c b" style="font-size:28pt;margin-top:2mm">ใบรับรองผลการศึกษา</div>'
-        .'<div class="c" style="font-size:17pt;line-height:1.3">'.h($sc['name']).($sc['aff'] !== '' ? ' สังกัด'.h($sc['aff']) : '').'<br>ตำบล'.h($sc['tambon']).' อำเภอ'.h($sc['amphoe']).' จังหวัด'.h($sc['province']).'</div>'
-        .'<div style="display:flex;gap:6mm;margin-top:5mm"><div class="p7" style="flex:1;margin-top:0">'
-        .'<div style="padding-left:20mm">ขอรับรองว่า '.ppd_dl(h((string) $s['name']), '75mm').'</div>'
-        .'<div>เลขประจำตัวนักเรียน '.ppd_dl(h((string) $s['student_id']), '25mm').' เลขประจำตัวประชาชน '.ppd_dl(h(pp6_idcard((string) $s['id_card'])), '45mm').'</div>'
-        .'<div>เกิดวันที่ '.ppd_dl(h($bd[0]), '10mm').' เดือน '.ppd_dl(h($bd[1] ?? ''), '28mm').' พ.ศ. '.ppd_dl(h($bd[2] ?? ''), '16mm').' สัญชาติ '.ppd_dl(h((string) $p['nation']), '14mm').' ศาสนา '.ppd_dl(h((string) $p['religion']), '14mm').'</div>'
-        .'<div>ชื่อ-ชื่อสกุลบิดา '.ppd_dl(h((string) ($p['father'] ?? '')), '90mm').'</div>'
-        .'<div>ชื่อ-ชื่อสกุลมารดา '.ppd_dl(h((string) ($p['mother'] ?? '')), '88mm').'</div>'
-        .'<div>เข้าเรียนเมื่อปีการศึกษา '.ppd_dl(h((string) ($info['entry_year'] ?? '')), '20mm').'</div></div>'
-        .'<div class="photo">'.ppd_photo($sid).'</div></div>'
-        .'<div class="p7" style="margin-top:2mm;padding-left:20mm">'.$stat.'</div>'
-        .'<div class="p7" style="margin-top:0">มีผลการเรียนเฉลี่ยสะสม '.ppd_dl($gpax === null ? '-' : number_format($gpax, 2), '18mm').' จำนวนหน่วยกิตที่เรียน '.ppd_dl(rp_num($crB + $crA, 1), '15mm').' หน่วยกิต ได้ '.ppd_dl(rp_num($got, 1), '15mm').' หน่วยกิต</div>'
-        .'<div class="p7" style="margin-top:2mm;padding-left:20mm">ใบรับรองฉบับนี้ออกให้เพื่อ '.ppd_dl(h($purpose), '95mm').'</div>'
-        .'<div class="p7 c" style="margin-top:4mm">ให้ไว้ ณ วันที่ '.ppd_dl(h(ppd_thdate($issue)), '55mm').'</div>'
-        .'<div class="sgs" style="margin-top:12mm;font-size:17pt">'.ppd_sign('นายทะเบียน', registrar_name(), person_sign_center(registrar_name(), 44, '-6px', 160))
-        .ppd_sign('ผู้อำนวยการ'.$sc['name'], rpt_signer('ผู้อำนวยการ'), director_sign_center(48, '-6px', 170)).'</div>'
-        .($valid ? '<div style="position:absolute;bottom:14mm;left:18mm;font-size:14pt">หมายเหตุ ใบรับรองฉบับนี้มีอายุ '.$valid.' วัน นับแต่วันที่ออก</div>' : '');
+    $bd = !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? ppd_dparts((string) $s['birthday']) : ['', '', ''];
+    $id = ppd_dparts($o['date']);
+    // ป้ายข้อความ (กึ่งกลางบรรทัดที่ y) / ช่องข้อมูลเส้นใต้จาก x1 ถึง x2
+    $L = fn($x, $y, $t, $cls = '') => '<span class="a'.($cls ? ' '.$cls : '').'" style="left:'.$x.'mm;top:'.($y - 3.4).'mm">'.$t.'</span>';
+    $V = fn($x1, $x2, $y, $v, $al = 'center') => '<span class="a ul" style="left:'.$x1.'mm;top:'.($y - 3.4).'mm;width:'.round($x2 - $x1, 1).'mm;text-align:'.$al.'">'.($v !== '' ? h($v) : '&nbsp;').'</span>';
+    $H = fn($x1, $x2, $y) => '<div class="hl" style="left:'.$x1.'mm;top:'.$y.'mm;width:'.round($x2 - $x1, 1).'mm"></div>';
+    $C = fn($x1, $x2, $y, $t) => '<span class="a" style="left:'.$x1.'mm;width:'.round($x2 - $x1, 1).'mm;text-align:center;top:'.($y - 3.4).'mm">'.$t.'</span>';
+    $reg = registrar_name();
+    $dir = rpt_signer('ผู้อำนวยการ');
+    return '<div class="p7">'
+        .'<div style="position:absolute;left:0;width:210mm;top:12.5mm;text-align:center"><img src="'.h(rpt_logo()).'" style="height:33mm" alt=""/></div>'
+        .$C(0, 210, 51.3, '<b style="font-size:16.5pt">ใบรับรองผลการเรียน</b>')
+        .$L(158.8, 59, 'เลขที่').$V(168.6, 196.3, 59, $o['no'])
+        // โรงเรียน
+        .$L(28.4, 83.6, 'โรงเรียน').$V(44.3, 97.4, 83.6, preg_replace('/^โรงเรียน/u', '', $sc['name'])).$L(100.7, 83.6, 'สำนักงานเขตพื้นที่การศึกษา').$V(145, 196.3, 83.6, $sc['area'])
+        .$L(17.3, 91.7, 'ตำบล').$V(28.4, 73.4, 91.7, $sc['tambon']).$L(79.2, 91.7, 'อำเภอ').$V(93.5, 144.3, 91.7, $sc['amphoe']).$L(145.5, 91.7, 'จังหวัด').$V(161, 196.3, 91.7, $sc['province'])
+        // นักเรียน
+        .$L(28.4, 108.1, 'ขอรับรองว่าชื่อ').$V(53.8, 108.5, 108.1, $pre.$fn).$L(110.4, 108.1, 'ชื่อสกุล').$V(125.4, 196.3, 108.1, $sn)
+        .$L(17.3, 116.6, 'เลขประจำตัวนักเรียน').$V(53.8, 81.5, 116.6, (string) $s['student_id']).$L(82.4, 116.6, 'เลขประจำตัวประชาชน').$V(121.2, 196.3, 116.6, pp6_idcard((string) $s['id_card']))
+        .$L(17.3, 124.7, 'เกิดวันที่').$V(31.2, 39.7, 124.7, $bd[0]).$L(40.9, 124.7, 'เดือน').$V(52.4, 73.4, 124.7, $bd[1]).$L(73.9, 124.7, 'พ.ศ.').$V(83.6, 101.6, 124.7, $bd[2])
+        .$L(102.5, 124.7, 'เพศ').$V(109.5, 121.2, 124.7, ['m' => 'ชาย', 'f' => 'หญิง'][$s['sex'] ?? ''] ?? '').$L(125.8, 124.7, 'สัญชาติ').$V(139.7, 164.6, 124.7, (string) $p['nation'])
+        .$L(165.8, 124.7, 'ศาสนา').$V(176.6, 196.3, 124.7, (string) $p['religion'])
+        .$L(17.3, 133, 'ชื่อ - ชื่อสกุลบิดา').$V(48.5, 101.6, 133, (string) ($p['father'] ?? '')).$L(105, 133, 'ชื่อ - ชื่อสกุลมารดา').$V(139.7, 196.3, 133, (string) ($p['mother'] ?? ''))
+        // ข้อความรับรอง 3 บรรทัด
+        .$V(28.4, 188.6, 141.3, $o['l1'] !== '' ? $o['l1'] : $auto, 'left').$V(28.4, 188.6, 149.4, $o['l2'], 'left').$V(28.4, 188.6, 157.6, $o['l3'], 'left')
+        // วันที่ออก
+        .$L(28.4, 174.3, 'ออกให้ ณ วันที่').$V(53.8, 65.8, 174.3, $id[0]).$L(70.4, 174.3, 'เดือน').$V(82, 117.3, 174.3, $id[1]).$L(121.9, 174.3, 'พ.ศ.').$V(133.5, 164.6, 174.3, $id[2])
+        // รูปถ่าย
+        .'<div style="position:absolute;left:54.3mm;top:192.8mm;width:20.8mm;height:37.4mm;border:1px dashed #000;overflow:hidden;text-align:center">'
+        .(strpos(avatar_url($sid), 'nopic') === false ? '<img src="'.h(avatar_url($sid)).'" style="width:100%;height:100%;object-fit:cover" alt=""/>' : '<span class="bd s12" style="display:inline-block;margin-top:9mm">3x4 ซม.</span>').'</div>'
+        // ผู้อำนวยการ
+        .$H(101.6, 164.6, 202.8).$C(101.6, 164.6, 206.9, '( '.h($dir !== '' ? $dir : str_repeat(' ', 30)).' )').$H(101.6, 164.6, 210.6).$C(101.6, 164.6, 214.9, 'ผู้อำนวยการโรงเรียน').$H(101.6, 164.6, 218.9)
+        // นายทะเบียน
+        .$H(36.3, 93.5, 243.6).$C(36.3, 93.5, 247.8, '( '.h($reg !== '' ? $reg : str_repeat(' ', 30)).' )').$H(36.3, 93.5, 251.7).$C(36.3, 93.5, 255.9, 'นายทะเบียน').$H(36.3, 93.5, 260.2)
+        .($o['valid'] ? $L(28.4, 272.5, 'หมายเหตุ', 'bd').$L(48.5, 272.5, 'ใบรับรองนี้มีอายุ '.$o['valid'].' วัน นับแต่วันที่ออกให้') : '')
+        .'</div>';
 }
 
 /* ================================================================ นำเข้าคะแนน O-NET

@@ -538,10 +538,11 @@ function ppd_pp1(array $s, array $o): array
     $skill = $graduated ? ppd_eval_all(ppd_eval('skill', $sid, $years)) : '';
     $char = $graduated ? ppd_eval_all(ppd_eval('char', $sid, $years)) : '';
     $pass = $graduated ? 'ผ่าน' : '';
-    $gd = $graduated ? ppd_dparts((string) ($st['date'] ?? '')) : ['', '', ''];
-    $left = $status !== 'ศึกษาอยู่' ? ppd_dparts((string) ($st['date'] ?? '')) : ['', '', ''];
-    $why = $graduated ? ($band === 's' ? 'จบการศึกษาขั้นพื้นฐาน' : 'จบการศึกษาภาคบังคับ') : ($status !== 'ศึกษาอยู่' ? $status : '');
-    $dirDate = ppd_dparts($o['date'] !== '' ? $o['date'] : ($graduated ? (string) ($st['date'] ?? '') : ''));
+    $ps = ppd_status($s);
+    $gd = ppd_dparts($ps['grad']);
+    $left = ppd_dparts($ps['left']);
+    $why = $ps['reason'];
+    $dirDate = ppd_dparts($o['date'] !== '' ? $o['date'] : $ps['grad']);
 
     $T = 105;
     $ul = fn($x, $yy, $w, $v, $cls = 's13') => '<span class="a ul '.$cls.'" style="left:'.$x.'mm;top:'.$yy.'mm;width:'.$w.'mm">'.h($v).'</span>';
@@ -635,7 +636,7 @@ function ppd_pp1(array $s, array $o): array
         // หมายเหตุ
         .'<div class="hl" style="left:'.$X.'mm;top:'.($T + 141).'mm;width:63.5mm"></div>'
         .$tx($X + 1, $T + 143, 'หมายเหตุ', 's13 bd')
-        .'<div class="a s12" style="left:'.($X + 3).'mm;top:'.($T + 149).'mm;width:58mm;white-space:normal;line-height:1.25">'.h($o['note']).'</div>'
+        .'<div class="a s12" style="left:'.($X + 3).'mm;top:'.($T + 149).'mm;width:58mm;white-space:normal;line-height:1.25">'.h(($ppNote = (string) (ppi_get($sid)['note'] ?? '')) !== '' ? $ppNote : $o['note']).'</div>'
         .($copy ? '<div class="a s12 bd" style="left:'.($X + 1).'mm;top:'.($T + 172.4).'mm;width:62mm;white-space:normal;line-height:1.3">เอกสารฉบับนี้เป็นเอกสารคู่ฉบับของเอกสารต้นฉบับ<br>ชุดที่&nbsp; '.h($o['set']).'&nbsp; เลขที่&nbsp; '.h($o['no']).'</div>' : '');
     $page2 = $hd2.'<div class="a bd" style="left:10mm;width:189mm;text-align:center;top:28.4mm;font-size:14pt">ผลการประเมินกิจกรรมพัฒนาผู้เรียน</div>'.$actTbl.$b;
     return [$page1, $page2];
@@ -663,7 +664,7 @@ function ppd_pp2(array $s): string
     $band = $band === 'p' ? 'j' : $band;
     $sc = ppd_school();
     $st = student_status()[$sid] ?? [];
-    $gdate = ppd_date('gdate', (string) ($st['date'] ?? ''));
+    $gdate = ppd_date('gdate', ppd_status($s)['grad']);
     $issue = ppd_date('idate', date('Y-m-d'));
     $bd = !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? explode(' ', th_date((string) $s['birthday'], ' ')) : ['', '', ''];
     $lvl = $band === 's' ? 'มัธยมศึกษาตอนปลาย' : 'การศึกษาภาคบังคับ';
@@ -704,7 +705,7 @@ function ppd_pp3(array $students): void
     $first = $students[0] ?? null;
     $band = $first ? ppd_band($first) : ((string) ($_GET['grad'] ?? 'j') === 's' ? 's' : 'j');
     $sts = student_status();
-    $adate = ppd_date('adate', $first ? (string) ($sts[(int) $first['id']]['date'] ?? '') : '');
+    $adate = ppd_date('adate', $first ? ppd_status($first)['grad'] : '');
     $year = (int) ($_GET['gy'] ?? 0) ?: ($adate !== '' ? ppd_acyear($adate) : cur_term()[0]);
     $rows = [];
     $cnt = ['m' => 0, 'f' => 0];
@@ -864,11 +865,12 @@ function ppd_pp7(array $s, array $o): string
     $status = (string) (($st['status'] ?? '') ?: 'ศึกษาอยู่');
     [$pre, $fn, $sn] = pp6_name_parts((string) $s['name']);
     if (in_array($status, GRAD_STATUS, true)) {
-        $auto = 'สำเร็จการศึกษา'.($band === 's' ? 'ระดับมัธยมศึกษาตอนปลาย' : 'ภาคบังคับ').(($st['date'] ?? '') !== '' ? ' เมื่อวันที่ '.ppd_thdate((string) $st['date']) : '');
+        $auto = 'สำเร็จการศึกษา'.($band === 's' ? 'ระดับมัธยมศึกษาตอนปลาย' : 'ภาคบังคับ').(($ps = ppd_status($s))['grad'] !== '' ? ' เมื่อวันที่ '.ppd_thdate($ps['grad']) : '');
     } elseif ($status === 'ศึกษาอยู่') {
         $auto = 'กำลังศึกษาอยู่ในระดับชั้น'.cat('class', $s['class']);
     } else {
-        $auto = 'ออกจากโรงเรียน'.(($st['date'] ?? '') !== '' ? 'เมื่อวันที่ '.ppd_thdate((string) $st['date']) : '').' เนื่องจาก'.$status;
+        $ps = ppd_status($s);
+        $auto = 'ออกจากโรงเรียน'.($ps['left'] !== '' ? 'เมื่อวันที่ '.ppd_thdate($ps['left']) : '').' เนื่องจาก'.($ps['reason'] !== '' ? $ps['reason'] : $status);
     }
     $bd = !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? ppd_dparts((string) $s['birthday']) : ['', '', ''];
     $id = ppd_dparts($o['date']);
@@ -1124,8 +1126,11 @@ function adm_onet(bool $post)
  * ไม่แก้ไขข้อมูลในทะเบียนนักเรียน
  */
 
-const PPI_FIELDS = ['sex' => 'เพศ', 'birthday' => 'วันเกิด', 'id_card' => 'เลขประจำตัวประชาชน', 'race' => 'เชื้อชาติ', 'nation' => 'สัญชาติ', 'religion' => 'ศาสนา',
-    'father' => 'ชื่อ-ชื่อสกุลบิดา', 'mother' => 'ชื่อ-ชื่อสกุลมารดา', 'guardian' => 'ชื่อ-ชื่อสกุลผู้ปกครอง', 'entry_date' => 'วันเข้าเรียน', 'prev_school' => 'โรงเรียนเดิม', 'prev_province' => 'จังหวัด (โรงเรียนเดิม)', 'prev_class' => 'ชั้นเรียนสุดท้าย'];
+const PPI_FIELDS = ['title' => 'คำนำหน้า', 'fname' => 'ชื่อ', 'lname' => 'ชื่อสกุล', 'sex' => 'เพศ', 'birthday' => 'วันเกิด', 'id_card' => 'เลขประจำตัวประชาชน', 'race' => 'เชื้อชาติ', 'nation' => 'สัญชาติ', 'religion' => 'ศาสนา',
+    'father' => 'ชื่อ-ชื่อสกุลบิดา', 'mother' => 'ชื่อ-ชื่อสกุลมารดา', 'guardian' => 'ชื่อ-ชื่อสกุลผู้ปกครอง', 'entry_date' => 'วันเข้าเรียน', 'prev_school' => 'โรงเรียนเดิม', 'prev_province' => 'จังหวัด (โรงเรียนเดิม)', 'prev_class' => 'ชั้นเรียนสุดท้าย',
+    'grad_date' => 'วันอนุมัติการจบ', 'left_date' => 'วันออกจากโรงเรียน', 'left_reason' => 'สาเหตุที่ออกจากโรงเรียน', 'note' => 'หมายเหตุ (ปพ.1)'];
+/** ช่องที่ไม่ใช่ข้อมูลบุคคลใน ปพ.6 */
+const PPI_OWN = ['title', 'fname', 'lname', 'sex', 'birthday', 'id_card', 'grad_date', 'left_date', 'left_reason', 'note'];
 
 function ppi_get(int $sid): array
 {
@@ -1141,7 +1146,32 @@ function ppd_apply(array $s): array
             $s[$k] = $i[$k];
         }
     }
+    if (($i['title'] ?? '') !== '' || ($i['fname'] ?? '') !== '' || ($i['lname'] ?? '') !== '') {
+        [$t, $f, $l] = pp6_name_parts((string) $s['name']);
+        $s['name'] = trim(($i['title'] ?? $t).($i['fname'] ?? $f).' '.($i['lname'] ?? $l));
+    }
     return $s;
+}
+
+/** สถานภาพใน ปพ.: [status, graduated, grad (วันอนุมัติการจบ), left (วันออก), reason (สาเหตุที่ออก)] — $own=false = ค่าจากทะเบียน */
+function ppd_status(array $s, bool $own = true): array
+{
+    $st = student_status()[(int) $s['id']] ?? [];
+    $status = (string) (($st['status'] ?? '') ?: 'ศึกษาอยู่');
+    $grad = in_array($status, GRAD_STATUS, true);
+    $date = substr((string) ($st['date'] ?? ''), 0, 10);
+    $band = ppd_band($s);
+    $o = ['status' => $status, 'graduated' => $grad, 'grad' => $grad ? $date : '', 'left' => $status !== 'ศึกษาอยู่' ? $date : '',
+        'reason' => $grad ? ($band === 's' ? 'จบการศึกษาขั้นพื้นฐาน' : 'จบการศึกษาภาคบังคับ') : ($status !== 'ศึกษาอยู่' ? $status : '')];
+    if ($own) {
+        $i = ppi_get((int) $s['id']);
+        foreach (['grad' => 'grad_date', 'left' => 'left_date', 'reason' => 'left_reason'] as $k => $f) {
+            if (($i[$f] ?? '') !== '') {
+                $o[$k] = $i[$f];
+            }
+        }
+    }
+    return $o;
 }
 
 /** ข้อมูลบุคคลใน ปพ. = บันทึกข้อมูล ปพ.6 + ค่าที่บันทึกสำหรับ ปพ. */
@@ -1149,7 +1179,7 @@ function ppd_person(array $s): array
 {
     $p = pp6_person($s);
     foreach (ppi_get((int) $s['id']) as $k => $v) {
-        if ($v !== '' && !in_array($k, ['sex', 'birthday', 'id_card'], true)) {
+        if ($v !== '' && !in_array($k, PPI_OWN, true)) {
             $p[$k] = $v;
         }
     }
@@ -1160,7 +1190,9 @@ function ppd_person(array $s): array
 function ppi_base(array $s): array
 {
     $p = pp6_person($s);
-    $b = ['sex' => (string) ($s['sex'] ?? ''), 'birthday' => !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? substr((string) $s['birthday'], 0, 10) : '', 'id_card' => preg_replace('/\D/', '', (string) $s['id_card'])];
+    [$t, $f, $l] = pp6_name_parts((string) $s['name']);
+    $ps = ppd_status($s, false);
+    $b = ['title' => $t, 'fname' => $f, 'lname' => $l, 'grad_date' => $ps['grad'], 'left_date' => $ps['left'], 'left_reason' => $ps['reason'], 'note' => '', 'sex' => (string) ($s['sex'] ?? ''), 'birthday' => !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? substr((string) $s['birthday'], 0, 10) : '', 'id_card' => preg_replace('/\D/', '', (string) $s['id_card'])];
     foreach (array_keys(PPI_FIELDS) as $k) {
         $b[$k] ??= (string) ($p[$k] ?? '');
     }
@@ -1178,7 +1210,10 @@ function adm_pp_info(bool $post)
     if (!$room) {
         return $f.$note;
     }
-    $studs = q('SELECT S.*, U.`name`, U.`sex`, U.`birthday`, U.`phone` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`room`=? AND U.`active`=1 ORDER BY S.`number`, S.`student_id`', [$room]);
+    // นักเรียนในห้อง (กำลังศึกษา + ผู้สำเร็จการศึกษา)
+    $stAll = student_status();
+    $studs = array_values(array_filter(q('SELECT S.*, U.`name`, U.`sex`, U.`birthday`, U.`phone`, U.`active` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`room`=? ORDER BY S.`number`, S.`student_id`', [$room]),
+        fn($x) => (int) $x['active'] === 1 || in_array($stAll[(int) $x['id']]['status'] ?? '', GRAD_STATUS, true)));
     if ($post) {
         $ids = array_column($studs, null, 'id');
         foreach ((array) ($_POST['v'] ?? []) as $sid => $row) {
@@ -1198,7 +1233,7 @@ function adm_pp_info(bool $post)
                     $v = preg_replace('/\D/', '', $v);
                 } elseif ($k === 'sex') {
                     $v = in_array($v, ['m', 'f'], true) ? $v : '';
-                } elseif ($k === 'birthday') {
+                } elseif (in_array($k, ['birthday', 'grad_date', 'left_date'], true)) {
                     $v = preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : '';
                 }
                 if ($v !== '' && $v !== (string) ($base[$k] ?? '')) {
@@ -1210,21 +1245,23 @@ function adm_pp_info(bool $post)
         admin_done('pp_info', '&room='.$room);
     }
     $in = fn($n, $v, $w, $own, $type = 'text', $ph = '') => '<input type="'.$type.'" name="'.$n.'" value="'.h($v).'" placeholder="'.h($ph).'" class="general radius" style="width:'.$w.'px;height:22px'.($own ? ';background:#FFF8E1;border-color:#F0C36D' : '').'"/>';
-    $w = ['id_card' => 118, 'race' => 60, 'nation' => 60, 'religion' => 60, 'father' => 170, 'mother' => 170, 'guardian' => 170, 'entry_date' => 130, 'prev_school' => 150, 'prev_province' => 90, 'prev_class' => 130];
+    $w = ['fname' => 110, 'lname' => 120, 'left_reason' => 160, 'note' => 200, 'id_card' => 118, 'race' => 60, 'nation' => 60, 'religion' => 60, 'father' => 170, 'mother' => 170, 'guardian' => 170, 'entry_date' => 130, 'prev_school' => 150, 'prev_province' => 90, 'prev_class' => 130];
     $ph = ['entry_date' => '16 พฤษภาคม 2568', 'prev_class' => 'ประถมศึกษาปีที่ 6'];
     $rows = '';
     foreach ($studs as $i => $s) {
         $sid = (int) $s['id'];
         $own = ppi_get($sid);
         $val = array_merge(ppi_base($s), $own);
-        $cells = '<td style="text-align:center">'.(int) $s['number'].'</td><td>'.h((string) $s['student_id']).'</td><td style="white-space:nowrap">'.name_nbsp((string) $s['name']).'</td>';
+        $cells = '<td style="text-align:center">'.(int) $s['number'].'</td><td>'.h((string) $s['student_id']).'</td><td style="white-space:nowrap">'.name_nbsp((string) $s['name']).(in_array($stAll[$sid]['status'] ?? '', GRAD_STATUS, true) ? '<br><span style="color:#2980B9;font-size:11px">'.h($stAll[$sid]['status']).'</span>' : '').'</td>';
         foreach (array_keys(PPI_FIELDS) as $k) {
             $n = 'v['.$sid.']['.$k.']';
             $o = isset($own[$k]);
             if ($k === 'sex') {
                 $cells .= '<td>'.sel($n, ['' => '-', 'm' => 'ชาย', 'f' => 'หญิง'], $val[$k], 'style="height:24px'.($o ? ';background:#FFF8E1' : '').'"').'</td>';
-            } elseif ($k === 'birthday') {
+            } elseif (in_array($k, ['birthday', 'grad_date', 'left_date'], true)) {
                 $cells .= '<td>'.$in($n, $val[$k], 130, $o, 'date').'</td>';
+            } elseif ($k === 'title') {
+                $cells .= '<td>'.$in($n, $val[$k], 70, $o, 'text', 'นาย/นางสาว').'</td>';
             } else {
                 $cells .= '<td>'.$in($n, $val[$k], $w[$k] ?? 120, $o, 'text', $ph[$k] ?? '').'</td>';
             }

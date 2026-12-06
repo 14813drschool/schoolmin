@@ -315,6 +315,7 @@ function adm_pp1(bool $post)
     if (isset($_GET['print'])) {
         $o = [
             'copy' => ($_GET['ver'] ?? 'copy') !== 'real',
+            'photo' => ($_GET['ver'] ?? 'copy') !== 'real' && ($_GET['photo'] ?? '1') === '1', // ฉบับจริงไม่พิมพ์รูป / สำเนาเลือกได้
             'set' => mb_substr(trim((string) ($_GET['set'] ?? '')), 0, 20),
             'no' => mb_substr(trim((string) ($_GET['no'] ?? '')), 0, 20),
             'date' => ppd_date('idate'),
@@ -330,12 +331,13 @@ function adm_pp1(bool $post)
         }
         ppd_print('ปพ.1 ระเบียนแสดงผลการเรียน', $pages, false, ppd_pp1_css());
     }
-    $radio = fn($v, $l, $on) => '<label style="margin-right:18px;cursor:pointer"><input type="radio" name="ver" value="'.$v.'"'.($on ? ' checked' : '').'/> '.$l.'</label>';
+    $radio = fn($v, $l, $on) => '<label style="margin-right:18px;cursor:pointer"><input type="radio" name="ver" value="'.$v.'"'.($on ? ' checked' : '').' onchange="var c=document.getElementById(\'pp1photo\');c.disabled=this.value===\'real\';c.parentNode.style.opacity=c.disabled?.45:1"/> '.$l.'</label>';
     return ppd_pick('pp1', 'ระเบียนแสดงผลการเรียน (ปพ.1)', 'พิมพ์ตามแบบ ปพ.1 (ปพ.1:ป ประถมศึกษา / ปพ.1:บ มัธยมศึกษาตอนต้น / ปพ.1:พ มัธยมศึกษาตอนปลาย ตามช่วงชั้นของนักเรียน) ใบละ 2 หน้า (พิมพ์หน้า-หลัง) '
         .'— <b>สำเนา</b> พิมพ์หัวเอกสารครบ / <b>ฉบับจริง</b> สำหรับพิมพ์ลงแบบพิมพ์ ปพ.1 ที่มีหัวอยู่แล้ว (เว้นหัวว่าง และเว้นชื่อผู้ลงนาม) '
         .'— ผลการประเมินการอ่านฯ คุณลักษณะฯ กิจกรรม ผลการตัดสิน และวันอนุมัติการจบ จะแสดงเมื่อนักเรียนมีสถานภาพ "จบการศึกษา" '
         .'— วันเข้าเรียน โรงเรียนเดิม ชั้นเรียนสุดท้าย ชื่อบิดา มารดา สัญชาติ ศาสนา กรอกได้ที่ "บันทึกข้อมูล ปพ.6"',
         ppd_opt_row('แบบพิมพ์', $radio('copy', 'สำเนา (มีหัวเอกสารครบ)', true).$radio('real', 'ฉบับจริง (พิมพ์ลงแบบพิมพ์ ไม่มีหัว)', false))
+        .ppd_opt_row('รูปนักเรียน', '<input type="hidden" name="photo" value="0"/><label style="cursor:pointer"><input type="checkbox" id="pp1photo" name="photo" value="1" checked/> แสดงรูปนักเรียน (เฉพาะสำเนา)</label> <span class="gray_12">ฉบับจริงไม่พิมพ์รูป (เว้นช่องติดรูป 3x4 ซม.)</span>')
         .ppd_opt_row('ชุดที่ / เลขที่', 'ชุดที่ <input type="text" name="set" value="" placeholder="00001" class="general radius" style="width:90px;height:24px"/> &nbsp; เลขที่เริ่มต้น <input type="text" name="no" value="" placeholder="000001" class="general radius" style="width:110px;height:24px"/> <span class="gray_12">พิมพ์ทั้งห้อง เลขที่จะเพิ่มทีละ 1 ตามลำดับนักเรียน (เว้นว่างได้)</span>')
         .ppd_opt_row('วันที่ (ผู้อำนวยการ)', ppd_date_in('idate').' <span class="gray_12">เว้นว่าง = ใช้วันอนุมัติการจบ (ถ้ามี)</span>')
         .ppd_opt_row('หมายเหตุ', '<input type="text" name="note" value="" placeholder="เช่น * เป็นโรงเรียนมาตรฐานสากลตามประกาศ สพฐ." class="general radius" style="width:520px;height:24px"/>'), true);
@@ -444,7 +446,7 @@ function ppd_pp1(array $s, array $o): array
             .'<span class="a bd" style="left:29mm;top:18.5mm;font-size:14pt">'.h($code).'</span>'.sprintf($setNo, 18.5, 17.5, 18.5, 17.5);
     }
     $photo = '<div style="position:absolute;left:175.5mm;top:20.5mm;width:22.5mm;height:30mm;border:1px dashed #000;text-align:right;overflow:hidden">'
-        .(strpos(avatar_url($sid), 'nopic') === false ? '<img src="'.h(avatar_url($sid)).'" style="width:100%;height:100%;object-fit:cover" alt=""/>' : '<span class="bd s12" style="padding:1mm 1.5mm;display:inline-block">3x4 ซม.</span>').'</div>';
+        .($o['photo'] && strpos(avatar_url($sid), 'nopic') === false ? '<img src="'.h(avatar_url($sid)).'" style="width:100%;height:100%;object-fit:cover" alt=""/>' : '<span class="bd s12" style="padding:1mm 1.5mm;display:inline-block">3x4 ซม.</span>').'</div>';
     $bd = !empty($s['birthday']) && (int) $s['birthday'] > 1900 ? ppd_dparts((string) $s['birthday']) : ['', '', ''];
     $entry = trim((string) ($p['entry_date'] ?? '')) ?: (($info['entry_year'] ?? '') !== '' ? 'ปีการศึกษา '.$info['entry_year'] : '');
     $L = 10;

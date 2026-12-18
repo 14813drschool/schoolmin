@@ -1052,28 +1052,93 @@ function st_calendar(array $S, bool $post): string
     $nav = '<div class="cal-nav"><a class="btn sm lt" href="?p=calendar&amp;m='.$prev.'" aria-label="เดือนก่อน"><i class="fa fa-chevron-left"></i> ก่อน</a><b>'.h($mt).'</b>'
         .'<a class="btn sm lt" href="?p=calendar&amp;m='.$next.'" aria-label="เดือนถัดไป">ถัดไป <i class="fa fa-chevron-right"></i></a></div>'
         .($m !== date('Y-m') ? '<div style="text-align:center;margin:-4px 0 8px"><a href="?p=calendar" style="font-size:13px">กลับไปเดือนปัจจุบัน</a></div>' : '');
+    $dayJs = [];
     $g = '<div class="cal-g"><table class="cal"><tr>';
     foreach (['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'] as $i => $dn) {
         $g .= '<th'.($i === 0 || $i === 6 ? ' class="we"' : '').'>'.$dn.'</th>';
     }
-    $g .= '</tr><tr>';
-    $w = (int) date('w', strtotime($first));
-    $g .= str_repeat('<td class="nd"></td>', $w);
-    for ($d = 1; $d <= $days; $d++) {
-        $ymd = $m.'-'.sprintf('%02d', $d);
-        $dow = ($w + $d - 1) % 7;
-        $hol = array_filter($byDay[$d] ?? [], fn($e) => $e['type'] === 'holiday');
-        $chips = '';
-        foreach ($byDay[$d] ?? [] as $e) {
-            $chips .= '<div class="chip" style="background:'.(EDU_CAL_TYPES[$e['type']][1] ?? '#5D6D7E').'" title="'.h($e['name']).'">'.h($e['name']).'</div>';
-        }
-        $g .= '<td class="'.trim(($dow === 0 || $dow === 6 ? 'we ' : '').($hol ? 'hol ' : '').($ymd === $today ? 'td' : '')).'"><div class="dn">'.$d.'</div>'.$chips.'</td>';
-        if ($dow === 6 && $d < $days) {
-            $g .= '</tr><tr>';
+    $g .= '</tr>';
+    // ข้อมูลหน้าต่างรายละเอียด: $evJs = กิจกรรม, $dayJs[วัน] = ลำดับกิจกรรมในวันนั้น
+    $evJs = [];
+    foreach ($ev as $i => $e) {
+        $evJs[$i] = ['n' => $e['name'], 'r' => edu_cal_range($e['start'], $e['end']), 't' => EDU_CAL_TYPES[$e['type']][0] ?? '', 'c' => EDU_CAL_TYPES[$e['type']][1] ?? '#5D6D7E', 'x' => $e['detail'], 'g' => edu_cal_gcal_add($e)];
+        for ($t = strtotime(max($e['start'], $first)); $t <= strtotime(min($e['end'], $last)); $t += 86400) {
+            $dayJs[(int) date('j', $t)][] = $i;
         }
     }
-    $end = ($w + $days) % 7;
-    $g .= ($end ? str_repeat('<td class="nd"></td>', 7 - $end) : '').'</tr></table></div>';
+    // แต่ละสัปดาห์: แถวเลขวัน + แถวแถบกิจกรรม (กิจกรรมหลายวันติดกันเป็นแถบเดียว) + แถวเว้นที่
+    $w = (int) date('w', strtotime($first));
+    $nWeeks = (int) ceil(($w + $days) / 7);
+    $cell = function (array $cols, array $colCls, array $dayJs, int $c): string {
+        return '<td class="'.$colCls[$c].'"'.($cols[$c] && !empty($dayJs[$cols[$c]]) ? ' data-d="'.$cols[$c].'"' : '').'></td>';
+    };
+    for ($wk = 0; $wk < $nWeeks; $wk++) {
+        $cols = [];
+        for ($c = 0; $c < 7; $c++) {
+            $d = $wk * 7 + $c - $w + 1;
+            $cols[$c] = $d >= 1 && $d <= $days ? $d : 0;
+        }
+        $colCls = [];
+        $row = '<tr class="wk-d">';
+        foreach ($cols as $c => $d) {
+            if (!$d) {
+                $colCls[$c] = 'nd';
+                $row .= '<td class="nd"></td>';
+                continue;
+            }
+            $ymd = $m.'-'.sprintf('%02d', $d);
+            $hol = array_filter($dayJs[$d] ?? [], fn($i) => $ev[$i]['type'] === 'holiday');
+            $colCls[$c] = trim(($c === 0 || $c === 6 ? 'we ' : '').($hol ? 'hol ' : '').(!empty($dayJs[$d]) ? 'ev' : ''));
+            $row .= '<td class="'.$colCls[$c].'"'.(!empty($dayJs[$d]) ? ' data-d="'.$d.'" title="กดเพื่อดูรายละเอียด"' : '').'><div class="dn'.($ymd === $today ? ' tdn' : '').'"><span>'.$d.'</span></div></td>';
+        }
+        $g .= $row.'</tr>';
+        // ช่วงของกิจกรรมในสัปดาห์นี้ แล้วจัดลงแถว (lane) ไม่ให้ทับกัน
+        $wStart = $wk * 7 - $w + 1;
+        $segs = [];
+        foreach ($ev as $i => $e) {
+            $sd = (int) date('j', strtotime(max($e['start'], $first)));
+            $ed = (int) date('j', strtotime(min($e['end'], $last)));
+            $c0 = max(0, $sd - $wStart);
+            $c1 = min(6, $ed - $wStart);
+            if ($c0 <= 6 && $c1 >= 0 && $c0 <= $c1) {
+                // ต่อจากสัปดาห์ก่อน / ต่อไปสัปดาห์หน้า (หรือเดือนก่อน/ถัดไป)
+                $segs[] = ['i' => $i, 'c0' => $c0, 'c1' => $c1, 'l' => $e['start'] < $m.'-'.sprintf('%02d', $wStart + $c0), 'r' => $e['end'] > $m.'-'.sprintf('%02d', $wStart + $c1)];
+            }
+        }
+        usort($segs, fn($a, $b) => [$a['c0'], $b['c1'] - $b['c0'], $a['i']] <=> [$b['c0'], $a['c1'] - $a['c0'], $b['i']]);
+        $lanes = [];
+        foreach ($segs as $sg) {
+            $L = 0;
+            while (isset($lanes[$L]) && array_filter($lanes[$L], fn($o) => $o['c0'] <= $sg['c1'] && $sg['c0'] <= $o['c1'])) {
+                $L++;
+            }
+            $lanes[$L][] = $sg;
+        }
+        ksort($lanes);
+        foreach ($lanes as $lane) {
+            usort($lane, fn($a, $b) => $a['c0'] <=> $b['c0']);
+            $row = '<tr class="wk-l">';
+            $c = 0;
+            foreach ($lane as $sg) {
+                for (; $c < $sg['c0']; $c++) {
+                    $row .= $cell($cols, $colCls, $dayJs, $c);
+                }
+                $e = $ev[$sg['i']];
+                $row .= '<td class="bar-td '.$colCls[$sg['c0']].'"'.($sg['c1'] > $sg['c0'] ? ' colspan="'.($sg['c1'] - $sg['c0'] + 1).'"' : '').'><div class="chip'.($sg['l'] ? ' cl' : '').($sg['r'] ? ' cr' : '').'" data-e="'.$sg['i'].'" style="background:'.(EDU_CAL_TYPES[$e['type']][1] ?? '#5D6D7E').'" title="'.h($e['name']).'">'.h($e['name']).'</div></td>';
+                $c = $sg['c1'] + 1;
+            }
+            for (; $c < 7; $c++) {
+                $row .= $cell($cols, $colCls, $dayJs, $c);
+            }
+            $g .= $row.'</tr>';
+        }
+        $row = '<tr class="wk-f l'.min(3, count($lanes)).'">';
+        for ($c = 0; $c < 7; $c++) {
+            $row .= $cell($cols, $colCls, $dayJs, $c);
+        }
+        $g .= $row.'</tr>';
+    }
+    $g .= '</table></div>';
     $legend = '<div class="cal-lg">';
     foreach (EDU_CAL_TYPES as $k => [$l, $c]) {
         $legend .= '<span><i style="background:'.$c.'"></i>'.h($l).'</span>';
@@ -1082,16 +1147,34 @@ function st_calendar(array $S, bool $post): string
     $list = '';
     foreach ($ev as $e) {
         $list .= '<tr><td>'.edu_cal_range($e['start'], $e['end']).'<div style="margin-top:2px">'.edu_cal_badge($e['type']).'</div></td><td><b>'.h($e['name']).'</b>'
-            .($e['detail'] !== '' ? '<div class="mut" style="font-size:13px">'.nl2br(h($e['detail'])).'</div>' : '').'</td></tr>';
+            .($e['detail'] !== '' ? '<div class="mut" style="font-size:13px">'.nl2br(h($e['detail'])).'</div>' : '')
+            .'<div style="margin-top:3px"><a href="'.h(edu_cal_gcal_add($e)).'" target="_blank" rel="noopener" style="font-size:12.5px"><i class="fa fa-plus"></i> เพิ่มลง Google Calendar</a></div></td></tr>';
     }
     $css = '<style>.cal-nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.cal-nav b{font-size:18px}.cal-g{overflow-x:auto}'
         .'table.cal{width:100%;min-width:560px;border-collapse:collapse;table-layout:fixed}table.cal th{background:#5b9aa0;color:#fff;padding:6px;font-weight:normal}table.cal th.we{background:#7fb3b8}'
-        .'table.cal td{border:1px solid #dde3e8;vertical-align:top;height:86px;padding:3px;background:#fff}table.cal td.we{background:#fafbfc}table.cal td.hol{background:#fdecea}table.cal td.nd{background:#f4f6f7}'
-        .'table.cal td.td{outline:2px solid #2471A3;outline-offset:-2px}table.cal .dn{font-size:13px;color:#555;text-align:right}table.cal td.hol .dn{color:#C0392B;font-weight:bold}'
-        .'table.cal .chip{color:#fff;border-radius:3px;font-size:11.5px;line-height:1.35;padding:1px 4px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+        .'table.cal td{border-left:1px solid #dde3e8;border-right:1px solid #dde3e8;vertical-align:top;padding:0 3px;background:#fff}table.cal tr.wk-d td{border-top:1px solid #dde3e8;padding-top:3px}'
+        .'table.cal tr.wk-f td{border-bottom:1px solid #dde3e8;height:60px}table.cal tr.wk-f.l1 td{height:41px}table.cal tr.wk-f.l2 td{height:22px}table.cal tr.wk-f.l3 td{height:4px}'
+        .'table.cal td.we{background:#fafbfc}table.cal td.hol{background:#fdecea}table.cal td.nd{background:#f4f6f7}table.cal td.bar-td{padding:1px 2px}'
+        .'table.cal .dn{font-size:13px;color:#555;text-align:right}table.cal .dn.tdn span{display:inline-block;background:#2471A3;color:#fff;border-radius:50%;min-width:20px;height:20px;line-height:20px;text-align:center}table.cal td.hol .dn{color:#C0392B;font-weight:bold}'
+        .'table.cal .chip{color:#fff;border-radius:3px;font-size:11.5px;line-height:1.4;padding:0 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}'
+        .'table.cal .chip.cl{border-top-left-radius:0;border-bottom-left-radius:0;margin-left:-3px}table.cal .chip.cr{border-top-right-radius:0;border-bottom-right-radius:0;margin-right:-3px}'
         .'.cal-lg{margin:8px 0 16px;font-size:13px}.cal-lg span{margin-right:14px;white-space:nowrap}.cal-lg i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:4px;vertical-align:-1px}'
-        .'@media(max-width:600px){table.cal{min-width:0}table.cal th{padding:4px 0;font-size:13px}table.cal td{height:54px;padding:2px}table.cal .chip{font-size:0;height:6px;padding:0;margin-top:3px}'
+        .'table.cal td.ev{cursor:pointer}table.cal td.ev:hover{background:#EAF2F8}'
+        .'#calDlg{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;z-index:9999;align-items:center;justify-content:center;padding:12px}#calDlg .bx{background:#fff;border-radius:10px;width:440px;max-width:100%;max-height:85vh;overflow:auto;padding:14px 16px;box-shadow:0 10px 40px rgba(0,0,0,.3)}'
+        .'#calDlg h3{margin:0 0 10px;font-size:18px;display:flex;justify-content:space-between;align-items:center}#calDlg h3 button{border:0;background:#eee;border-radius:50%;width:30px;height:30px;font-size:18px;cursor:pointer}'
+        .'#calDlg .it{border-left:5px solid #999;padding:6px 10px;margin-bottom:10px;background:#f8f9fa;border-radius:4px}#calDlg .it b{font-size:16px;display:block;word-break:break-word}#calDlg .it .mt{font-size:13px;color:#555;margin:2px 0}'
+        .'#calDlg .it .bd{display:inline-block;color:#fff;border-radius:3px;padding:0 6px;font-size:12px}#calDlg .it .x{font-size:14px;margin-top:4px;white-space:pre-wrap;word-break:break-word}#calDlg .it a{font-size:13px}'
+        .'@media(max-width:600px){table.cal{min-width:0}table.cal th{padding:4px 0;font-size:13px}table.cal td{padding:0 2px}table.cal tr.wk-f td{height:26px}table.cal tr.wk-f.l1 td{height:17px}table.cal tr.wk-f.l2 td{height:8px}table.cal tr.wk-f.l3 td{height:2px}table.cal .chip{font-size:0;height:6px;padding:0;margin:1px 0}table.cal .chip.cl{margin-left:-2px}table.cal .chip.cr{margin-right:-2px}'
         .'.cal-nav .btn{font-size:12px;padding:3px 6px}.cal-nav b{font-size:16px}table.st.calls td{font-size:14px}}</style>';
-    return $css.$nav.$g.$legend.'<h4 class="ttl" style="margin-top:4px"><i class="fa fa-calendar"></i>กิจกรรมและวันหยุดเดือน'.h($mt).'</h4>'
+    $sub = '<div style="text-align:right;margin:-6px 0 10px"><a class="btn sm" href="'.h(edu_cal_gcal_subscribe()).'" target="_blank" rel="noopener" style="background:#1A73E8;color:#fff"><i class="fa fa-google"></i> ติดตามปฏิทินโรงเรียนใน Google Calendar</a></div>';
+    $dlg = '<div id="calDlg" role="dialog" aria-modal="true"><div class="bx"><h3><span id="calDlgT"></span><button type="button" aria-label="ปิด" onclick="calClose()">×</button></h3><div id="calDlgB"></div></div></div>'
+        .'<script>(function(){var E='.json_encode($evJs, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP).',D='.json_encode((object) $dayJs).',M='.json_encode($mt, JSON_UNESCAPED_UNICODE).',dlg=document.getElementById("calDlg");'
+        .'function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c];});}'
+        .'window.calClose=function(){dlg.style.display="none";};dlg.addEventListener("click",function(e){if(e.target===dlg)calClose();});document.addEventListener("keydown",function(e){if(e.key==="Escape")calClose();});'
+        .'function show(t,L){document.getElementById("calDlgT").textContent=t;'
+        .'document.getElementById("calDlgB").innerHTML=L.map(function(o){return \'<div class="it" style="border-color:\'+o.c+\'"><b>\'+esc(o.n)+\'</b><div class="mt"><span class="bd" style="background:\'+o.c+\'">\'+esc(o.t)+\'</span> \'+esc(o.r)+\'</div>\'+(o.x?\'<div class="x">\'+esc(o.x)+\'</div>\':"")+\'<div style="margin-top:4px"><a href="\'+esc(o.g)+\'" target="_blank" rel="noopener"><i class="fa fa-plus"></i> เพิ่มลง Google Calendar</a></div></div>\';}).join("");dlg.style.display="flex";}'
+        .'document.addEventListener("click",function(e){var b=e.target.closest("table.cal [data-e]");if(b){var o=E[b.dataset.e];if(o)show(o.r,[o]);return;}var td=e.target.closest("table.cal td[data-d]");if(!td)return;'
+        .'var L=(D[td.dataset.d]||[]).map(function(i){return E[i];});if(L.length)show("วันที่ "+td.dataset.d+" "+M,L);});})();</script>';
+    return $css.$nav.$sub.$g.$legend.$dlg.'<h4 class="ttl" style="margin-top:4px"><i class="fa fa-calendar"></i>กิจกรรมและวันหยุดเดือน'.h($mt).'</h4>'
         .($list !== '' ? '<div class="tbw"><table class="tb st calls"><tr><th style="width:36%">วันที่</th><th>กิจกรรม / วันหยุด</th></tr>'.$list.'</table></div>' : '<div class="empty">ไม่มีกิจกรรมหรือวันหยุดในเดือนนี้</div>');
 }

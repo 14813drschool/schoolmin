@@ -100,6 +100,10 @@ function adm_edu_cal(bool $post)
         md_set('edu_cal', (string) $_GET['del'], '', '', null);
         redirect($back.'&msg=saved');
     }
+    if (($_GET['ics'] ?? '') === 'renew') {
+        edu_cal_ics_token(true);
+        redirect($back.'&msg=saved');
+    }
     $first = $m.'-01';
     $days = (int) date('t', strtotime($first));
     $last = $m.'-'.sprintf('%02d', $days);
@@ -159,6 +163,7 @@ function adm_edu_cal(bool $post)
         $act = $e['src'] === 'cal'
             ? '<a href="javascript:void(0)" data-ev="'.h($e['id']).'">แก้ไข</a> · '.del_link(a_url('edu_cal', '&m='.$m.'&del='.rawurlencode($e['id'])))
             : '<a href="'.h(a_url('workdays')).'" class="gray_12">แก้ที่ปฏิทินวันปฏิบัติงาน</a>';
+        $act .= '<div><a href="'.h(edu_cal_gcal_add($e)).'" target="_blank" rel="noopener" class="gray_12" title="เพิ่มรายการนี้ลง Google Calendar ของตนเอง">+ Google Calendar</a></div>';
         $list .= zrow([[edu_cal_range($e['start'], $e['end']), ' style="white-space:nowrap"'], [edu_cal_badge($e['type']), ' align="center"'], h($e['name']).($e['detail'] !== '' ? '<div class="gray_12">'.nl2br(h($e['detail'])).'</div>' : ''),
             [$act, ' align="center" style="white-space:nowrap"']], $i);
     }
@@ -193,5 +198,107 @@ function adm_edu_cal(bool $post)
         .($m !== date('Y-m') ? '<div style="text-align:center;margin:-4px 0 8px"><a href="'.h(a_url('edu_cal')).'">กลับไปเดือนปัจจุบัน</a></div>' : '')
         .$g.'<div class="ec-lg">'.$legend.'<span class="gray_12">สีจาง = วันหยุดจากปฏิทินวันปฏิบัติงาน</span></div></div>'
         .list_table('รายการเดือน'.$mt, ['วันที่', 'ประเภท', 'กิจกรรม / วันหยุด', ['', ' style="width:150px"']], $list ?: '<tr><td colspan="4" style="text-align:center;color:#999">ยังไม่มีรายการในเดือนนี้ — กดที่วันในปฏิทินเพื่อเพิ่ม</td></tr>')
-        .$dlg.$script;
+        .edu_cal_sync_box().$dlg.$script;
+}
+
+/* ---------------------------------------------------------------- เชื่อมกับ Google Calendar
+ * ลิงก์ปฏิทิน (iCal / .ics) สำหรับ "เพิ่มปฏิทิน > จาก URL" ใน Google Calendar, ปฏิทิน iPhone, Outlook
+ * md: kind=edu_cal_ics r1=token value=รหัสลับในลิงก์ (สร้างใหม่ได้ ลิงก์เดิมจะใช้ไม่ได้)
+ */
+
+function edu_cal_ics_token(bool $renew = false): string
+{
+    $t = (string) md_get('edu_cal_ics', 'token');
+    if ($renew || !preg_match('/^[a-f0-9]{32}$/', $t)) {
+        $t = bin2hex(random_bytes(16));
+        md_set('edu_cal_ics', 'token', '', '', $t);
+    }
+    return $t;
+}
+
+function edu_cal_base_url(): string
+{
+    $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+    $host = preg_replace('/[^A-Za-z0-9.\-:]/', '', (string) ($_SERVER['HTTP_X_FORWARDED_HOST'] ?? $_SERVER['HTTP_HOST'] ?? 'localhost'));
+    return ($https ? 'https' : 'http').'://'.$host;
+}
+
+/** ลิงก์ .ics ของปฏิทินการศึกษา */
+function edu_cal_ics_url(): string
+{
+    return edu_cal_base_url().'/mis/calendar.php?t='.edu_cal_ics_token();
+}
+
+/** ลิงก์เปิด Google Calendar เพื่อติดตามปฏิทินนี้ */
+function edu_cal_gcal_subscribe(): string
+{
+    return 'https://calendar.google.com/calendar/render?cid='.rawurlencode(edu_cal_ics_url());
+}
+
+/** ลิงก์ "เพิ่มลง Google Calendar" ของกิจกรรมเดียว (ทั้งวัน) */
+function edu_cal_gcal_add(array $e): string
+{
+    $end = date('Ymd', strtotime($e['end'].' +1 day'));
+    $type = EDU_CAL_TYPES[$e['type']][0] ?? '';
+    return 'https://calendar.google.com/calendar/render?'.http_build_query(['action' => 'TEMPLATE', 'text' => $e['name'],
+        'dates' => str_replace('-', '', $e['start']).'/'.$end, 'details' => trim($type.($e['detail'] !== '' ? "\n".$e['detail'] : '')."\n".cfg('school_name', '')), 'ctz' => 'Asia/Bangkok'], '', '&', PHP_QUERY_RFC3986);
+}
+
+/** ข้อความตามรูปแบบ iCal (escape + พับบรรทัดไม่เกิน 75 ไบต์ โดยไม่ตัดกลางตัวอักษร) */
+function edu_cal_ics_line(string $k, string $v, bool $raw = false): string
+{
+    if (!$raw) {
+        $v = str_replace(['\\', ';', ',', "\r\n", "\n", "\r"], ['\\\\', '\\;', '\\,', '\\n', '\\n', ''], $v);
+    }
+    $s = $k.':'.$v;
+    $out = '';
+    $line = '';
+    foreach (preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) as $ch) {
+        if (strlen($line.$ch) > ($out === '' ? 75 : 74)) {
+            $out .= ($out === '' ? '' : "\r\n ").$line;
+            $line = '';
+        }
+        $line .= $ch;
+    }
+    return $out.($out === '' ? '' : "\r\n ").$line."\r\n";
+}
+
+/** ส่งไฟล์ปฏิทิน .ics (กิจกรรมย้อนหลัง 1 ปี ถึงล่วงหน้า 18 เดือน) */
+function edu_cal_ics_out(): void
+{
+    $name = 'ปฏิทินการศึกษา '.cfg('school_name', '');
+    $host = preg_replace('/[^a-z0-9.\-]/', '', strtolower((string) ($_SERVER['HTTP_HOST'] ?? 'schoolmin')));
+    $o = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//schoolmin//edu_cal//TH\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\n"
+        .edu_cal_ics_line('X-WR-CALNAME', $name).edu_cal_ics_line('X-WR-CALDESC', 'กิจกรรม วันหยุด และวันสอบ จากระบบสารสนเทศโรงเรียน')
+        ."X-WR-TIMEZONE:Asia/Bangkok\r\nREFRESH-INTERVAL;VALUE=DURATION:PT6H\r\nX-PUBLISHED-TTL:PT6H\r\n";
+    $stamp = gmdate('Ymd\THis\Z');
+    foreach (edu_cal_events(date('Y-m-d', strtotime('-1 year')), date('Y-m-d', strtotime('+18 months'))) as $e) {
+        $type = EDU_CAL_TYPES[$e['type']][0] ?? '';
+        $o .= "BEGIN:VEVENT\r\n".edu_cal_ics_line('UID', 'edu-'.$e['id'].'-'.$e['start'].'@'.$host, true)."DTSTAMP:".$stamp."\r\n"
+            .'DTSTART;VALUE=DATE:'.str_replace('-', '', $e['start'])."\r\n".'DTEND;VALUE=DATE:'.date('Ymd', strtotime($e['end'].' +1 day'))."\r\n"
+            .edu_cal_ics_line('SUMMARY', $e['name']).edu_cal_ics_line('CATEGORIES', $type)
+            .($e['detail'] !== '' || $type !== '' ? edu_cal_ics_line('DESCRIPTION', trim($type.($e['detail'] !== '' ? "\n".$e['detail'] : ''))) : '')
+            ."TRANSP:TRANSPARENT\r\nEND:VEVENT\r\n";
+    }
+    $o .= "END:VCALENDAR\r\n";
+    header('Content-Type: text/calendar; charset=utf-8');
+    header('Content-Disposition: inline; filename="edu-calendar.ics"');
+    header('Cache-Control: no-cache, max-age=0');
+    header('X-Robots-Tag: noindex');
+    echo $o;
+}
+
+/** กล่อง "เชื่อมกับ Google Calendar" ในหน้าจัดการ */
+function edu_cal_sync_box(): string
+{
+    $url = edu_cal_ics_url();
+    return '<div style="width:983px;margin:14px auto 0;text-align:left;background:#fff;border:1px solid #c6d5e1;border-radius:4px;padding:10px 14px;font-size:14px">'
+        .'<b style="color:#1F618D"><i class="fa fa-calendar"></i> เชื่อมกับ Google Calendar</b>'
+        .'<div class="gray_12" style="margin:4px 0 8px">ใครต้องการเห็นปฏิทินนี้ใน Google Calendar ให้กดปุ่ม "เพิ่มใน Google Calendar" หรือคัดลอกลิงก์ไปใส่ที่ Google Calendar &gt; เพิ่มปฏิทิน &gt; จาก URL '
+        .'(ใช้กับปฏิทิน iPhone / Outlook ได้ด้วย) · เพิ่ม แก้ หรือลบในระบบแล้ว Google จะอัปเดตตามเองภายในประมาณ 8–24 ชั่วโมง (Google เป็นผู้กำหนดรอบ)</div>'
+        .'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input type="text" id="ecIcs" readonly value="'.h($url).'" onclick="this.select()" class="general radius" style="flex:1;min-width:360px;height:26px;font-size:12px"/>'
+        .'<a href="javascript:void(0)" onclick="var i=document.getElementById(\'ecIcs\');i.select();(navigator.clipboard?navigator.clipboard.writeText(i.value):Promise.reject()).then(function(){},function(){document.execCommand(\'copy\');});this.textContent=\'คัดลอกแล้ว\';" class="ec-add" style="background:#5D6D7E;font-size:13px;padding:4px 12px">คัดลอกลิงก์</a>'
+        .'<a href="'.h(edu_cal_gcal_subscribe()).'" target="_blank" rel="noopener" class="ec-add" style="background:#1A73E8;font-size:13px;padding:4px 12px">เพิ่มใน Google Calendar</a></div>'
+        .'<div class="gray_12" style="margin-top:6px">ลิงก์นี้ใครมีก็ดูปฏิทินได้โดยไม่ต้องเข้าระบบ (เฉพาะกิจกรรม/วันหยุด ไม่มีข้อมูลนักเรียน) · ถ้าต้องการยกเลิกลิงก์เดิม '
+        .'<a href="'.h(a_url('edu_cal', '&ics=renew')).'" onclick="return confirm(\'สร้างลิงก์ใหม่? ลิงก์เดิมจะใช้ไม่ได้ และทุกคนที่ติดตามไว้ต้องเพิ่มลิงก์ใหม่อีกครั้ง\')">สร้างลิงก์ใหม่</a></div></div>';
 }

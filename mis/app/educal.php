@@ -232,7 +232,8 @@ function edu_cal_ics_url(): string
 /** ลิงก์เปิด Google Calendar เพื่อติดตามปฏิทินนี้ */
 function edu_cal_gcal_subscribe(): string
 {
-    return 'https://calendar.google.com/calendar/render?cid='.rawurlencode(edu_cal_ics_url());
+    // Google รับลิงก์ปฏิทินภายนอกในรูป webcal:// (ถ้าส่ง https:// ตรง ๆ จะเพิ่มไม่สำเร็จ)
+    return 'https://calendar.google.com/calendar/render?cid='.rawurlencode(preg_replace('#^https?://#', 'webcal://', edu_cal_ics_url()));
 }
 
 /** ลิงก์ "เพิ่มลง Google Calendar" ของกิจกรรมเดียว (ทั้งวัน) */
@@ -294,7 +295,7 @@ function edu_cal_sync_box(): string
     $url = edu_cal_ics_url();
     return '<div style="width:983px;margin:14px auto 0;text-align:left;background:#fff;border:1px solid #c6d5e1;border-radius:4px;padding:10px 14px;font-size:14px">'
         .'<b style="color:#1F618D"><i class="fa fa-calendar"></i> เชื่อมกับ Google Calendar</b>'
-        .'<div class="gray_12" style="margin:4px 0 8px">ใครต้องการเห็นปฏิทินนี้ใน Google Calendar ให้กดปุ่ม "เพิ่มใน Google Calendar" หรือคัดลอกลิงก์ไปใส่ที่ Google Calendar &gt; เพิ่มปฏิทิน &gt; จาก URL '
+        .'<div class="gray_12" style="margin:4px 0 8px">ใครต้องการเห็นปฏิทินนี้ใน Google Calendar ให้กดปุ่ม "เพิ่มใน Google Calendar" หรือคัดลอกลิงก์ แล้วใน Google Calendar (คอมพิวเตอร์) กด + ข้าง "ปฏิทินอื่นๆ / Other calendars" &gt; "จาก URL / From URL" วางลิงก์ แล้วกด "เพิ่มปฏิทิน" '
         .'(ใช้กับปฏิทิน iPhone / Outlook ได้ด้วย) · เพิ่ม แก้ หรือลบในระบบแล้ว Google จะอัปเดตตามเองภายในประมาณ 8–24 ชั่วโมง (Google เป็นผู้กำหนดรอบ)</div>'
         .'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input type="text" id="ecIcs" readonly value="'.h($url).'" onclick="this.select()" class="general radius" style="flex:1;min-width:360px;height:26px;font-size:12px"/>'
         .'<a href="javascript:void(0)" onclick="var i=document.getElementById(\'ecIcs\');i.select();(navigator.clipboard?navigator.clipboard.writeText(i.value):Promise.reject()).then(function(){},function(){document.execCommand(\'copy\');});this.textContent=\'คัดลอกแล้ว\';" class="ec-add" style="background:#5D6D7E;font-size:13px;padding:4px 12px">คัดลอกลิงก์</a>'

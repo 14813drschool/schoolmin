@@ -19,6 +19,10 @@ function backup_tables(): array
     foreach (q('SELECT `TABLE_NAME` t, `TABLE_ROWS` n, `DATA_LENGTH` b FROM information_schema.`TABLES` WHERE `TABLE_SCHEMA`=DATABASE() AND `TABLE_TYPE`=\'BASE TABLE\' ORDER BY `TABLE_NAME`') as $r) {
         if ($pfx === '' || strpos((string) $r['t'], $pfx) === 0) {
             $o[(string) $r['t']] = [(int) $r['n'], (int) $r['b']];
+        } elseif ($r['t'] === 'vercel_files') {
+            // ค่าตั้งค่าของระบบ (settings/config.php ฯลฯ) เก็บในตารางไฟล์ของ Vercel — สำรองเฉพาะโฟลเดอร์ settings
+            $x = q1('SELECT COUNT(*) n, COALESCE(SUM(`size`),0) b FROM `vercel_files` WHERE `path` LIKE \'settings/%\' AND `deleted`=0');
+            $o['vercel_files'] = [(int) ($x['n'] ?? 0), (int) ($x['b'] ?? 0)];
         }
     }
     return $o;
@@ -71,15 +75,20 @@ function backup_part(string $part, string $t, int $off): void
     } elseif ($part === 'end') {
         $sql = "\nSET FOREIGN_KEY_CHECKS=1;\n-- จบไฟล์สำรองข้อมูล\n";
     } else {
+        $files = $t === 'vercel_files';
         if ($off === 0) {
             $create = q1('SHOW CREATE TABLE `'.$t.'`');
-            $sql .= "\n-- ตาราง ".$t."\nDROP TABLE IF EXISTS `".$t."`;\n".(string) ($create['Create Table'] ?? array_values($create ?? [''])[1] ?? '').";\n";
+            $ddl = (string) ($create['Create Table'] ?? array_values($create ?? [''])[1] ?? '');
+            // ตารางไฟล์: ไม่ลบทั้งตาราง (มีรูป/เอกสารที่ไม่ได้สำรองไว้) แทนที่เฉพาะไฟล์ตั้งค่า
+            $sql .= "\n-- ตาราง ".$t.($files ? ' (เฉพาะไฟล์ในโฟลเดอร์ settings)' : '')."\n"
+                .($files ? preg_replace('/^CREATE TABLE /', 'CREATE TABLE IF NOT EXISTS ', $ddl) : 'DROP TABLE IF EXISTS `'.$t."`;\n".$ddl).";\n";
         }
         $order = backup_order($t);
+        $where = $files ? ' WHERE `path` LIKE \'settings/%\' AND `deleted`=0' : '';
         $cols = null;
         $batch = 500;
         while (true) {
-            $rows = q('SELECT * FROM `'.$t.'`'.$order.' LIMIT '.$batch.' OFFSET '.$off);
+            $rows = q('SELECT * FROM `'.$t.'`'.$where.$order.' LIMIT '.$batch.' OFFSET '.$off);
             if (!$rows) {
                 break;
             }
@@ -88,7 +97,7 @@ function backup_part(string $part, string $t, int $off): void
             foreach ($rows as $r) {
                 $vals[] = '('.implode(',', array_map('backup_val', $r)).')';
             }
-            $sql .= 'INSERT INTO `'.$t.'` '.$cols." VALUES\n".implode(",\n", $vals).";\n";
+            $sql .= ($files ? 'REPLACE' : 'INSERT').' INTO `'.$t.'` '.$cols." VALUES\n".implode(",\n", $vals).";\n";
             $off += count($rows);
             if (count($rows) < $batch) {
                 break;
@@ -150,7 +159,7 @@ function adm_backup(bool $post)
         .'<b>สำรองข้อมูลด้วยตนเอง</b> — กดปุ่มด้านล่าง ระบบจะโหลดข้อมูลทุกตาราง (นักเรียน ครู ผลการเรียน การเงิน เอกสาร ฯลฯ) รวมเป็นไฟล์เดียว <b>.sql.gz</b> ลงเครื่องของคุณ ใช้เวลาตามขนาดข้อมูล ห้ามปิดหน้านี้ระหว่างโหลด<br>'
         .'• ควรสำรองเป็นประจำ เช่น ทุกสัปดาห์ และก่อนแก้ไขข้อมูลจำนวนมาก (นำเข้า CSV เลื่อนชั้น ปิดภาคเรียน)<br>'
         .'• ไฟล์นี้มี<b>ข้อมูลส่วนบุคคล</b> (เลขประจำตัวประชาชน ผลการเรียน ข้อมูลการเงิน) เก็บไว้ในที่ปลอดภัย ไม่ส่งต่อหรือแชร์ลิงก์สาธารณะ<br>'
-        .'• รูปภาพและไฟล์แนบ (รูปนักเรียน ลายเซ็น PDF) เก็บแยกจากฐานข้อมูล ไม่อยู่ในไฟล์นี้<br>'
+        .'• รวมค่าตั้งค่าของระบบ (ข้อมูลโรงเรียน ปีการศึกษา ภาคเรียน) · รูปภาพและไฟล์แนบ (รูปนักเรียน ลายเซ็น PDF สลิป) ไม่อยู่ในไฟล์นี้<br>'
         .'• นำข้อมูลกลับ: นำเข้าไฟล์ .sql (หลังแตกไฟล์ .gz) ในฐานข้อมูล MySQL / TiDB — แนะนำให้ติดต่อผู้ดูแลระบบก่อนนำกลับ เพราะจะแทนที่ข้อมูลปัจจุบันทั้งหมด</div>';
     return $js.$note.'<div style="width:983px;margin:0 auto 8px;text-align:left;font-size:14px" id="bkMsg"></div>'
         .list_table('ข้อมูลในระบบ (จำนวนแถวโดยประมาณ)', [['ที่', ' style="width:40px;text-align:center"'], 'ตาราง', ['จำนวนแถว', ' style="text-align:right"'], ['ขนาด', ' style="text-align:right"'], ['สถานะ', ' style="width:90px;text-align:center"']], $rows, '', $btn);

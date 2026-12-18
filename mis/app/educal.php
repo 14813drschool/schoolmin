@@ -130,26 +130,78 @@ function adm_edu_cal(bool $post)
     foreach (['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'] as $dn) {
         $g .= '<th>'.$dn.'</th>';
     }
-    $g .= '</tr><tr>';
+    $g .= '</tr>';
+    // แต่ละสัปดาห์: แถวเลขวัน + แถวแถบกิจกรรม (กิจกรรมหลายวันติดกันเป็นแถบเดียว) + แถวเว้นที่
     $w = (int) date('w', strtotime($first));
-    $g .= str_repeat('<td class="nd"></td>', $w);
-    for ($d = 1; $d <= $days; $d++) {
-        $ymd = $m.'-'.sprintf('%02d', $d);
-        $dow = ($w + $d - 1) % 7;
-        $chips = '';
-        $hol = false;
-        foreach ($byDay[$d] ?? [] as $e) {
-            $chips .= $chip($e);
-            $hol = $hol || $e['type'] === 'holiday';
+    $nWeeks = (int) ceil(($w + $days) / 7);
+    $dayCell = function (array $cols, array $colCls, int $c, string $inner = '') use ($m): string {
+        if (!$cols[$c]) {
+            return '<td class="nd"></td>';
         }
-        $g .= '<td class="day'.($dow === 0 || $dow === 6 ? ' we' : '').($hol ? ' hol' : '').($ymd === date('Y-m-d') ? ' tdy' : '').'" data-d="'.$ymd.'" title="กดเพื่อเพิ่มกิจกรรมวันที่ '.$d.'">'
-            .'<div class="dn">'.$d.'<span class="plus">+ เพิ่ม</span></div>'.$chips.'</td>';
-        if ($dow === 6 && $d < $days) {
-            $g .= '</tr><tr>';
+        return '<td class="'.$colCls[$c].'" data-d="'.$m.'-'.sprintf('%02d', $cols[$c]).'" title="กดเพื่อเพิ่มกิจกรรมวันที่ '.$cols[$c].'">'.$inner.'</td>';
+    };
+    for ($wk = 0; $wk < $nWeeks; $wk++) {
+        $cols = [];
+        $colCls = [];
+        for ($c = 0; $c < 7; $c++) {
+            $d = $wk * 7 + $c - $w + 1;
+            $cols[$c] = $d >= 1 && $d <= $days ? $d : 0;
+            $hol = $cols[$c] && array_filter($byDay[$d] ?? [], fn($e) => $e['type'] === 'holiday');
+            $colCls[$c] = 'day'.($c === 0 || $c === 6 ? ' we' : '').($hol ? ' hol' : '');
         }
+        $row = '<tr class="wk-d">';
+        for ($c = 0; $c < 7; $c++) {
+            $ymd = $m.'-'.sprintf('%02d', $cols[$c]);
+            $row .= $dayCell($cols, $colCls, $c, '<div class="dn"><span class="num'.($ymd === date('Y-m-d') ? ' tdy' : '').'">'.$cols[$c].'</span><span class="plus">+ เพิ่ม</span></div>');
+        }
+        $g .= $row.'</tr>';
+        // ช่วงของกิจกรรมในสัปดาห์นี้ แล้วจัดลงแถว (lane) ไม่ให้ทับกัน
+        $wStart = $wk * 7 - $w + 1;
+        $segs = [];
+        foreach ($ev as $i => $e) {
+            $sd = (int) date('j', strtotime(max($e['start'], $first)));
+            $ed = (int) date('j', strtotime(min($e['end'], $last)));
+            $c0 = max(0, $sd - $wStart);
+            $c1 = min(6, $ed - $wStart);
+            if ($c0 <= 6 && $c1 >= 0 && $c0 <= $c1) {
+                $segs[] = ['i' => $i, 'c0' => $c0, 'c1' => $c1, 'l' => $e['start'] < $m.'-'.sprintf('%02d', $wStart + $c0), 'r' => $e['end'] > $m.'-'.sprintf('%02d', $wStart + $c1)];
+            }
+        }
+        usort($segs, fn($a, $b) => [$a['c0'], $b['c1'] - $b['c0'], $a['i']] <=> [$b['c0'], $a['c1'] - $a['c0'], $b['i']]);
+        $lanes = [];
+        foreach ($segs as $sg) {
+            $L = 0;
+            while (isset($lanes[$L]) && array_filter($lanes[$L], fn($o) => $o['c0'] <= $sg['c1'] && $sg['c0'] <= $o['c1'])) {
+                $L++;
+            }
+            $lanes[$L][] = $sg;
+        }
+        ksort($lanes);
+        foreach ($lanes as $lane) {
+            usort($lane, fn($a, $b) => $a['c0'] <=> $b['c0']);
+            $row = '<tr class="wk-l">';
+            $c = 0;
+            foreach ($lane as $sg) {
+                for (; $c < $sg['c0']; $c++) {
+                    $row .= $dayCell($cols, $colCls, $c);
+                }
+                $bar = $chip($ev[$sg['i']]);
+                $bar = preg_replace('/class="ec-chip"/', 'class="ec-chip'.($sg['l'] ? ' cl' : '').($sg['r'] ? ' cr' : '').'"', $bar, 1);
+                $row .= '<td class="bar-td '.str_replace('day', '', $colCls[$sg['c0']]).'"'.($sg['c1'] > $sg['c0'] ? ' colspan="'.($sg['c1'] - $sg['c0'] + 1).'"' : '').'>'.$bar.'</td>';
+                $c = $sg['c1'] + 1;
+            }
+            for (; $c < 7; $c++) {
+                $row .= $dayCell($cols, $colCls, $c);
+            }
+            $g .= $row.'</tr>';
+        }
+        $row = '<tr class="wk-f l'.min(3, count($lanes)).'">';
+        for ($c = 0; $c < 7; $c++) {
+            $row .= $dayCell($cols, $colCls, $c);
+        }
+        $g .= $row.'</tr>';
     }
-    $end = ($w + $days) % 7;
-    $g .= ($end ? str_repeat('<td class="nd"></td>', 7 - $end) : '').'</tr></table>';
+    $g .= '</table>';
     $topt = '';
     foreach ($types as $k => $l) {
         $topt .= '<option value="'.$k.'">'.h($l).'</option>';
@@ -169,10 +221,11 @@ function adm_edu_cal(bool $post)
     }
     $css = '<style>.ec{width:983px;margin:0 auto;text-align:left;font-size:14px}.ec-nav{display:flex;align-items:center;justify-content:space-between;margin:4px 0 8px}.ec-nav b{font-size:20px;color:#1F618D}'
         .'.ec-nav a.nb{display:inline-block;border:1px solid #bbb;background:#fff;border-radius:4px;padding:4px 12px;color:#333;text-decoration:none}.ec-add{display:inline-block;background:#1E8449;color:#fff!important;border-radius:4px;padding:6px 16px;font-size:15px;text-decoration:none;cursor:pointer}'
-        .'.ec-cal{width:100%;border-collapse:collapse;table-layout:fixed;background:#fff}.ec-cal th{background:#5b9aa0;color:#fff;padding:6px;font-weight:normal;text-align:center}.ec-cal td{border:1px solid #dde3e8;vertical-align:top;height:92px;padding:3px}'
-        .'.ec-cal td.day{cursor:pointer}.ec-cal td.day:hover{background:#EAF2F8}.ec-cal td.we{background:#fafbfc}.ec-cal td.hol{background:#fdecea}.ec-cal td.nd{background:#f2f4f5}.ec-cal td.tdy{outline:2px solid #2471A3;outline-offset:-2px}'
-        .'.ec-cal .dn{text-align:right;color:#555}.ec-cal .plus{display:none;float:left;color:#1E8449;font-size:12px}.ec-cal td.day:hover .plus{display:inline}.ec-cal td.hol .dn{color:#C0392B;font-weight:bold}'
-        .'.ec-chip{display:block;color:#fff!important;border-radius:3px;font-size:12px;line-height:1.4;padding:1px 5px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none}'
+        .'.ec-cal{width:100%;border-collapse:collapse;table-layout:fixed;background:#fff}.ec-cal th{background:#5b9aa0;color:#fff;padding:6px;font-weight:normal;text-align:center}.ec-cal td{border-left:1px solid #dde3e8;border-right:1px solid #dde3e8;vertical-align:top;padding:0 3px}.ec-cal tr.wk-d td{border-top:1px solid #dde3e8;padding-top:3px}'
+        .'.ec-cal tr.wk-f td{border-bottom:1px solid #dde3e8;height:66px}.ec-cal tr.wk-f.l1 td{height:46px}.ec-cal tr.wk-f.l2 td{height:26px}.ec-cal tr.wk-f.l3 td{height:6px}.ec-cal td.bar-td{padding:1px 2px}'
+        .'.ec-cal td.day{cursor:pointer}.ec-cal td.day.hv{background:#EAF2F8}.ec-cal td.we{background:#fafbfc}.ec-cal td.hol{background:#fdecea}.ec-cal td.nd{background:#f2f4f5}.ec-cal .num.tdy{display:inline-block;background:#2471A3;color:#fff;border-radius:50%;min-width:22px;height:22px;line-height:22px;text-align:center}'
+        .'.ec-cal .dn{text-align:right;color:#555}.ec-cal .plus{display:none;float:left;color:#1E8449;font-size:12px}.ec-cal td.day.hv .plus{display:inline}.ec-cal td.hol .dn{color:#C0392B;font-weight:bold}'
+        .'.ec-chip{display:block;color:#fff!important;border-radius:3px;font-size:12px;line-height:1.4;padding:1px 5px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none}.ec-chip.cl{border-top-left-radius:0;border-bottom-left-radius:0;margin-left:-3px}.ec-chip.cr{border-top-right-radius:0;border-bottom-right-radius:0;margin-right:-3px}'
         .'.ec-lg{margin:6px 0 14px}.ec-lg span{margin-right:14px}.ec-lg i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:4px;vertical-align:-1px}'
         .'#ecDlg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;z-index:9999;align-items:center;justify-content:center}#ecDlg .bx{background:#fff;border-radius:6px;width:460px;max-width:94vw;padding:16px 20px;box-shadow:0 10px 40px rgba(0,0,0,.3)}'
         .'#ecDlg h3{margin:0 0 10px;color:#1F618D;font-size:18px}#ecDlg label{display:block;margin:8px 0 3px;color:#444}#ecDlg input,#ecDlg select,#ecDlg textarea{width:100%;box-sizing:border-box;height:32px;font-size:15px;border:1px solid #bbb;border-radius:4px;padding:0 6px}'
@@ -189,6 +242,8 @@ function adm_edu_cal(bool $post)
         .'document.getElementById("ecTy").value=o.type||"activity";document.getElementById("ecD").value=o.date||"";document.getElementById("ecE").value=o.date_end||"";document.getElementById("ecX").value=o.detail||"";'
         .'var dl=document.getElementById("ecDel");dl.style.display=o.id?"":"none";dl.onclick=function(){if(confirm("ลบ \""+(o.name||"")+"\" ?"))location.href=delBase+encodeURIComponent(o.id);};dlg.style.display="flex";setTimeout(function(){document.getElementById("ecN").focus();},50);}'
         .'window.ecClose=function(){dlg.style.display="none";};window.ecNew=function(d){open({date:d||""});};dlg.addEventListener("click",function(e){if(e.target===dlg)ecClose();});document.addEventListener("keydown",function(e){if(e.key==="Escape")ecClose();});'
+        .'var hv="";function hov(d){if(d===hv)return;document.querySelectorAll(".ec-cal td.hv").forEach(function(x){x.classList.remove("hv");});hv=d;if(d)document.querySelectorAll(\'.ec-cal td.day[data-d="\'+d+\'"]\').forEach(function(x){x.classList.add("hv");});}'
+        .'document.addEventListener("mouseover",function(e){var td=e.target.closest(".ec-cal td.day");hov(td&&!e.target.closest(".ec-chip")?td.dataset.d:"");});'
         .'document.addEventListener("click",function(e){var a=e.target.closest("[data-ev]");if(a){e.preventDefault();e.stopPropagation();if(EV[a.dataset.ev])open(EV[a.dataset.ev]);return;}var td=e.target.closest("td.day");if(td&&!e.target.closest(".ec-chip"))open({date:td.dataset.d});});})();</script>';
     $err = isset($_GET['err']) ? msg_box('กรุณากรอกชื่อกิจกรรมและวันที่ให้ครบ', false) : '';
     return $err.$css.'<div class="ec">'

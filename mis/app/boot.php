@@ -34,6 +34,9 @@ require MIS_APP.'saraban.php';
 require MIS_APP.'payment.php';
 require MIS_APP.'pdfdoc.php';
 require MIS_APP.'timetable.php';
+require MIS_APP.'backup.php';
+require MIS_APP.'notify.php';
+require MIS_APP.'execdash.php';
 require MIS_APP.'pages.php';
 
 mis_csrf_guard();

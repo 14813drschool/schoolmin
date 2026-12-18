@@ -563,12 +563,16 @@ function mail_cfg(): array
     return (json_decode((string) md_get('cfg', 'mail_smtp'), true) ?: []) + ['host' => '', 'port' => '587', 'secure' => 'tls', 'user' => '', 'pass' => '', 'from' => '', 'from_name' => (string) cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา')];
 }
 
-/** ส่งอีเมล HTML คืน '' = สำเร็จ หรือข้อความผิดพลาด — $files = [[ชื่อไฟล์, เนื้อไฟล์ PDF], ...] แนบไปด้วย */
-function mail_send(string $to, string $subject, string $html, array $files = []): string
+/** ส่งอีเมล HTML คืน '' = สำเร็จ หรือข้อความผิดพลาด — $files = [[ชื่อไฟล์, เนื้อไฟล์ PDF], ...] แนบไปด้วย
+ *  $bcc = ผู้รับแบบสำเนาลับ (ส่งถึงหลายคนในฉบับเดียว ผู้รับไม่เห็นอีเมลกันและกัน) — ใช้คู่กับ $to = อีเมลผู้ส่งเอง */
+function mail_send(string $to, string $subject, string $html, array $files = [], array $bcc = []): string
 {
     $c = mail_cfg();
     if ($c['host'] === '' || $c['from'] === '') {
         return 'ยังไม่ได้ตั้งค่าอีเมลส่งเอกสาร (รับชำระเงิน › ตั้งค่าอีเมลส่งเอกสาร)';
+    }
+    if ($to === '' && $bcc) {
+        $to = $c['from'];
     }
     if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
         return 'อีเมลผู้รับไม่ถูกต้อง';
@@ -589,6 +593,11 @@ function mail_send(string $to, string $subject, string $html, array $files = [])
         $m->Timeout = 20;
         $m->setFrom($c['from'], $c['from_name']);
         $m->addAddress($to);
+        foreach ($bcc as $x) {
+            if (filter_var($x, FILTER_VALIDATE_EMAIL)) {
+                $m->addBCC($x);
+            }
+        }
         $m->isHTML(true);
         $m->Subject = $subject;
         $m->Body = $html;

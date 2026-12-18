@@ -45,5 +45,11 @@
       "src": "/(.*)",
       "dest": "/api/index.php"
     }
+  ],
+  "crons": [
+    {
+      "path": "/mis/cron.php",
+      "schedule": "0 1 * * *"
+    }
   ]
 }

@@ -434,6 +434,36 @@ function act_result(?string $hr, int $full, bool $fail): string
     return !$fail && (float) $hr * 100 >= $full * 80 ? 'ผ' : 'มผ';
 }
 
+/**
+ * เติมผลกิจกรรมที่ว่าง จากชั่วโมงที่บันทึกไว้ (act_hr) — ไม่ทับผลที่มีอยู่แล้ว
+ * ใช้กู้ผลกิจกรรมที่ถูกหน้าบันทึกคะแนนล้างไป คืนจำนวนรายการที่เติม
+ */
+function act_refill(?array $courseIds = null): int
+{
+    $n = 0;
+    $cs = q('SELECT `id`, `period` FROM {course} WHERE `type`=9'.($courseIds !== null ? ($courseIds ? ' AND `id` IN ('.implode(',', array_map('intval', $courseIds)).')' : ' AND 0') : ''));
+    foreach ($cs as $c) {
+        $gs = q('SELECT `id` FROM {grade} WHERE `course_id`=? AND (`grade` IS NULL OR `grade`=\'\')', [(int) $c['id']]);
+        $gids = array_map(fn($g) => (int) $g['id'], $gs);
+        if (!$gids) {
+            continue;
+        }
+        $hr = act_hours($gids);
+        $fails = [];
+        foreach (md_rows('act_fail', $gids) as $r) {
+            $fails[(int) $r['r1']] = true;
+        }
+        foreach ($gids as $gid) {
+            $res = isset($hr[$gid]) ? act_result($hr[$gid], (int) $c['period'], isset($fails[$gid])) : '';
+            if ($res !== '') {
+                q('UPDATE {grade} SET `grade`=? WHERE `id`=?', [$res, $gid]);
+                $n++;
+            }
+        }
+    }
+    return $n;
+}
+
 /* ---------------------------------------------------------------- รายการกิจกรรมพัฒนาผู้เรียน (หลักสูตร) = md dev_act */
 
 const ACT_TYPES = ['ลูกเสือ' => 'กิจกรรมลูกเสือ-เนตรนารี', 'แนะแนว' => 'กิจกรรมแนะแนว', 'ชุมนุม' => 'กิจกรรมชุมนุม', 'สังคม' => 'กิจกรรมเพื่อสังคมและสาธารณประโยชน์', 'นักเรียน' => 'กิจกรรมนักเรียน'];
@@ -1149,6 +1179,11 @@ function rows_task_study_record_ActRecord()
     $full = (int) $c['period'];
     $rs = q('SELECT G.`id` gid, G.`grade`, G.`room`, G.`number`, S.`student_id` code, U.`name` FROM {grade} G JOIN {student} S ON S.`id`=G.`student_id` JOIN {user} U ON U.`id`=G.`student_id` WHERE G.`course_id`=?'
         .($room ? ' AND G.`room`='.$room : '').' ORDER BY G.`room`, G.`number`, S.`student_id`', [(int) $c['id']]);
+    // ผลที่ว่างแต่มีชั่วโมงบันทึกไว้: เติมผลกลับ (กรณีถูกล้างไปก่อนหน้า)
+    if (array_filter($rs, fn($r) => (string) ($r['grade'] ?? '') === '') && act_refill([(int) $c['id']])) {
+        $rs = q('SELECT G.`id` gid, G.`grade`, G.`room`, G.`number`, S.`student_id` code, U.`name` FROM {grade} G JOIN {student} S ON S.`id`=G.`student_id` JOIN {user} U ON U.`id`=G.`student_id` WHERE G.`course_id`=?'
+            .($room ? ' AND G.`room`='.$room : '').' ORDER BY G.`room`, G.`number`, S.`student_id`', [(int) $c['id']]);
+    }
     $hrs = act_hours(array_map(fn($r) => (int) $r['gid'], $rs));
     $fails = [];
     foreach ($rs ? md_rows('act_fail', array_map(fn($r) => (int) $r['gid'], $rs)) : [] as $r) {

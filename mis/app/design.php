@@ -517,6 +517,10 @@ function rows_task_study_record_Record()
 {
     $c = att_course(true) ?? redirect('?module=task&option=study_record');
     $room = (int) ($_GET['RoomNum'] ?? 0);
+    // กิจกรรมพัฒนาผู้เรียนไม่มีคะแนนสอบ: ใช้หน้าบันทึกผลกิจกรรม (หน้านี้จะล้างผลที่ไม่มีคะแนนปลายภาค ทำให้ผลกิจกรรมหาย)
+    if ((int) $c['type'] === 9) {
+        redirect('?module=task&option=study_record&func=ActRecord&SubjectNum='.(int) $c['id'].'&RoomNum='.$room);
+    }
     [$rw] = score_ratio();
     $units = d_units($c);
     $mid = d_exam($c, 'mid');
@@ -721,6 +725,9 @@ function rows_task_study_record_Record()
 function act_task_study_record_SaveRecord(): void
 {
     $c = att_course(true);
+    if ($c && (int) $c['type'] === 9) {
+        redirect('?module=task&option=study_record&func=ActRecord&SubjectNum='.(int) $c['id'].'&RoomNum='.(int) ($_GET['RoomNum'] ?? 0));
+    }
     $hr = $c ? advisor_room_lock($c) : 0;
     $tab = preg_replace('/[^a-z0-9]/', '', (string) ($_POST['tab'] ?? ''));
     if ($c && !record_locked($c, (int) ($_GET['RoomNum'] ?? 0))) {

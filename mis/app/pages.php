@@ -41,6 +41,10 @@ function run_page(): void
         redirect('../');
     }
     admin_room_override();
+    // ครั้งเดียว: กู้ผลกิจกรรมพัฒนาผู้เรียนที่ถูกหน้าบันทึกคะแนนล้างไป (เติมจากชั่วโมงที่บันทึกไว้)
+    if (md_get('migr', 'act_refill_1') === null) {
+        md_set('migr', 'act_refill_1', '', '', (string) act_refill());
+    }
     // นักเรียนใช้ได้เฉพาะระบบสารสนเทศสำหรับนักเรียน
     if (is_student()) {
         redirect('/student/');

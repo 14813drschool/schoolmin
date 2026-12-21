@@ -284,11 +284,22 @@ function edu_cal_ics_url(): string
     return edu_cal_base_url().'/mis/calendar.php?t='.edu_cal_ics_token();
 }
 
-/** ลิงก์เปิด Google Calendar เพื่อติดตามปฏิทินนี้ */
+/** หน้า "เพิ่มปฏิทินจาก URL" ของ Google Calendar
+ *  (ลิงก์แบบ cid=webcal:// ใช้ไม่ได้ Google ขึ้น "Unable to add calendar" เพราะดึงผ่าน http แล้วถูกส่งต่อไป https)
+ */
 function edu_cal_gcal_subscribe(): string
 {
-    // Google รับลิงก์ปฏิทินภายนอกในรูป webcal:// (ถ้าส่ง https:// ตรง ๆ จะเพิ่มไม่สำเร็จ)
-    return 'https://calendar.google.com/calendar/render?cid='.rawurlencode(preg_replace('#^https?://#', 'webcal://', edu_cal_ics_url()));
+    return 'https://calendar.google.com/calendar/u/0/r/settings/addbyurl';
+}
+
+/** ปุ่มติดตามใน Google Calendar: คัดลอกลิงก์ปฏิทินให้ แล้วเปิดหน้าเพิ่มจาก URL ของ Google ให้วาง */
+function edu_cal_subscribe_btn(string $label, string $attr): string
+{
+    $id = 'ecSub'.substr(md5($label), 0, 6);
+    return '<a href="'.h(edu_cal_gcal_subscribe()).'" target="_blank" rel="noopener" '.$attr.' onclick="var u='.h(json_encode(edu_cal_ics_url())).';'
+        .'try{navigator.clipboard.writeText(u);}catch(e){}var t=document.getElementById(\''.$id.'\');if(t)t.style.display=\'block\';">'.$label.'</a>'
+        .'<div id="'.$id.'" style="display:none;margin-top:6px;font-size:13px;color:#1E8449;text-align:left;line-height:1.5">คัดลอกลิงก์ปฏิทินแล้ว — ในหน้า Google Calendar ที่เปิดขึ้น ให้วางลิงก์ (Ctrl+V / กดค้างแล้ววาง) ในช่อง "URL of calendar" แล้วกด "Add calendar" '
+        .'<br><span style="color:#555">ถ้าวางไม่ได้ ให้คัดลอกลิงก์นี้: <input type="text" readonly value="'.h(edu_cal_ics_url()).'" onclick="this.select()" style="width:100%;max-width:520px;font-size:12px"/></span></div>';
 }
 
 /** ลิงก์ "เพิ่มลง Google Calendar" ของกิจกรรมเดียว (ทั้งวัน) */
@@ -354,7 +365,7 @@ function edu_cal_sync_box(): string
         .'(ใช้กับปฏิทิน iPhone / Outlook ได้ด้วย) · เพิ่ม แก้ หรือลบในระบบแล้ว Google จะอัปเดตตามเองภายในประมาณ 8–24 ชั่วโมง (Google เป็นผู้กำหนดรอบ)</div>'
         .'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input type="text" id="ecIcs" readonly value="'.h($url).'" onclick="this.select()" class="general radius" style="flex:1;min-width:360px;height:26px;font-size:12px"/>'
         .'<a href="javascript:void(0)" onclick="var i=document.getElementById(\'ecIcs\');i.select();(navigator.clipboard?navigator.clipboard.writeText(i.value):Promise.reject()).then(function(){},function(){document.execCommand(\'copy\');});this.textContent=\'คัดลอกแล้ว\';" class="ec-add" style="background:#5D6D7E;font-size:13px;padding:4px 12px">คัดลอกลิงก์</a>'
-        .'<a href="'.h(edu_cal_gcal_subscribe()).'" target="_blank" rel="noopener" class="ec-add" style="background:#1A73E8;font-size:13px;padding:4px 12px">เพิ่มใน Google Calendar</a></div>'
+        .edu_cal_subscribe_btn('เพิ่มใน Google Calendar', 'class="ec-add" style="background:#1A73E8;font-size:13px;padding:4px 12px"').'</div>'
         .'<div class="gray_12" style="margin-top:6px">ลิงก์นี้ใครมีก็ดูปฏิทินได้โดยไม่ต้องเข้าระบบ (เฉพาะกิจกรรม/วันหยุด ไม่มีข้อมูลนักเรียน) · ถ้าต้องการยกเลิกลิงก์เดิม '
         .'<a href="'.h(a_url('edu_cal', '&ics=renew')).'" onclick="return confirm(\'สร้างลิงก์ใหม่? ลิงก์เดิมจะใช้ไม่ได้ และทุกคนที่ติดตามไว้ต้องเพิ่มลิงก์ใหม่อีกครั้ง\')">สร้างลิงก์ใหม่</a></div></div>';
 }

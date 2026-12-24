@@ -3,6 +3,8 @@
  *  Enter / ลูกศรลง   = ช่องเดียวกันแถวถัดไป
  *  ลูกศรขึ้น          = ช่องเดียวกันแถวก่อนหน้า
  *  ลูกศรซ้าย / ขวา    = ช่องก่อนหน้า / ถัดไปในแถวเดียวกัน (เมื่อเคอร์เซอร์อยู่ต้น / ท้ายข้อความ จึงยังแก้ข้อความได้ตามปกติ)
+ *  Tab / Shift+Tab    = ช่องถัดไป / ก่อนหน้าในตาราง (ข้ามปุ่มและลิงก์ ใช้ได้เหมือนกันบนคอม iPad และแท็บเล็ต — Safari บน iPad ปกติ Tab ข้ามช่องติ๊ก)
+ * iPad / แท็บเล็ต: ใช้ได้ทั้งคีย์บอร์ดต่อพ่วง และปุ่ม Enter บนแป้นพิมพ์จอ (ปุ่มแสดงเป็น "ถัดไป")
  * ใช้กับช่องกรอกข้อความ / ตัวเลข / ช่องติ๊ก ที่อยู่ในตาราง (ช่องเลือกแบบรายการใช้ได้เฉพาะ Enter เพราะลูกศรใช้เลือกค่า)
  * ช่องคะแนนในหน้าผลการเรียนรายห้อง (class gi) มีตัวจัดการของหน้าเองอยู่แล้ว จึงข้าม
  */
@@ -74,6 +76,16 @@
     return k >= 0 && k < list.length ? list[k] : null;
   }
 
+  /** ช่องถัดไป / ก่อนหน้าในตารางเดียวกัน ตามลำดับในหน้า */
+  function sequential(el, dir) {
+    var table = el.closest('table'), all = table.querySelectorAll('input,select'), list = [];
+    for (var i = 0; i < all.length; i++) {
+      if (usable(all[i]) && all[i].closest('table') === table) list.push(all[i]);
+    }
+    var k = list.indexOf(el) + dir;
+    return k >= 0 && k < list.length ? list[k] : null;
+  }
+
   function caretAt(el, end) {
     try {
       if (el.selectionStart === null || el.selectionStart === undefined) return true; // number ฯลฯ อ่านเคอร์เซอร์ไม่ได้
@@ -97,7 +109,10 @@
     var td = el.closest('td,th');
     if (!td || !td.closest('table')) return;
     var k = e.key, isSel = el.tagName === 'SELECT';
-    if (k === 'Enter') {
+    if (k !== 'Enter' && e.keyCode === 13) k = 'Enter'; // แป้นพิมพ์จอบางรุ่น (Android) ไม่ส่งชื่อปุ่ม
+    if (k === 'Tab') {
+      go(e, sequential(el, e.shiftKey ? -1 : 1)); // ไม่มีช่องต่อในตาราง: ปล่อยให้ Tab ทำงานตามเดิม
+    } else if (k === 'Enter') {
       // ไม่มีช่องถัดไปในคอลัมน์: ปล่อยให้ Enter ทำงานตามเดิม (เช่น ส่งฟอร์มค้นหา)
       go(e, vertical(td, e.shiftKey ? -1 : 1));
     } else if (k === 'ArrowDown' && !isSel) {
@@ -107,6 +122,14 @@
     } else if ((k === 'ArrowRight' || k === 'ArrowLeft') && !isSel) {
       var right = k === 'ArrowRight';
       if (el.type === 'checkbox' || caretAt(el, right)) go(e, horizontal(el, right ? 1 : -1));
+    }
+  }, false);
+
+  // แป้นพิมพ์บนจอ (iPad / แท็บเล็ต): ให้ปุ่ม Enter แสดงเป็น "ถัดไป" ในช่องกรอกของตาราง
+  document.addEventListener('focusin', function (e) {
+    var el = e.target;
+    if (el && el.tagName === 'INPUT' && !el.hasAttribute('enterkeyhint') && usable(el) && el.closest('td,th') && el.closest('table')) {
+      el.setAttribute('enterkeyhint', 'next');
     }
   }, false);
 })();

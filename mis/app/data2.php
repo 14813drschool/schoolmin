@@ -29,13 +29,18 @@ function md_ensure(): void
 function md_set(string $kind, $r1, $r2, $r3, ?string $value): void
 {
     md_ensure();
+    // คะแนน (รายหน่วย ชั่วโมงกิจกรรม สอบแก้ไข ฯลฯ): เก็บประวัติการแก้ไข
+    $old = defined('GLOG_MD') && isset(GLOG_MD[$kind]) ? md_get($kind, $r1, $r2, $r3) : false;
     if ($value === null || $value === '') {
         q('DELETE FROM {mis_data} WHERE `kind`=? AND `r1`=? AND `r2`=? AND `r3`=?', [$kind, (string) $r1, (string) $r2, (string) $r3]);
-        return;
+    } else {
+        q('INSERT INTO {mis_data} (`kind`,`r1`,`r2`,`r3`,`value`,`updated_by`,`updated_at`) VALUES (?,?,?,?,?,?,NOW())'
+            .' ON DUPLICATE KEY UPDATE `value`=VALUES(`value`), `updated_by`=VALUES(`updated_by`), `updated_at`=NOW()',
+            [$kind, (string) $r1, (string) $r2, (string) $r3, $value, (int) (me()['id'] ?? 0)]);
     }
-    q('INSERT INTO {mis_data} (`kind`,`r1`,`r2`,`r3`,`value`,`updated_by`,`updated_at`) VALUES (?,?,?,?,?,?,NOW())'
-        .' ON DUPLICATE KEY UPDATE `value`=VALUES(`value`), `updated_by`=VALUES(`updated_by`), `updated_at`=NOW()',
-        [$kind, (string) $r1, (string) $r2, (string) $r3, $value, (int) (me()['id'] ?? 0)]);
+    if ($old !== false) {
+        glog_md($kind, $r1, $r2, $old, $value === '' ? null : $value);
+    }
 }
 
 /** แถวของชนิดที่กำหนด (กรอง r1/r2 ได้; r1 เป็น array ได้) */

@@ -596,12 +596,14 @@ function adm_dev_act(bool $post)
         'teacher' => f_sel('ครูผู้รับผิดชอบ', 'personnel_options', false),
     ], ['code' => 'รหัสกิจกรรม', 'name' => 'ชื่อกิจกรรม', 'type' => 'ประเภท', 'plan' => 'หลักสูตร', 'req' => 'บังคับ/เลือก', 'class' => 'ระดับชั้น', 'term' => 'ภาคเรียน', 'hours' => 'ชั่วโมง'], $post, act_seed());
     act_sync_courses(); // ครูผู้รับผิดชอบ/ชั่วโมงที่แก้ไข ไปยังกิจกรรมของภาคเรียนทันที
-    $link = '<div style="width:983px;margin:0 auto 8px;text-align:right;font-size:13px"><a href="'.h(a_url('csv_import').'#dev_act').'"><i class="fa fa-file-excel-o"></i> นำเข้า / ดาวน์โหลดรายการกิจกรรมเป็นไฟล์ CSV</a></div>';
+    [$wy, $wt] = term();
+    $warn = act_zero_warn((int) $wy, (int) $wt);
+    $link = $warn.'<div style="width:983px;margin:0 auto 8px;text-align:right;font-size:13px"><a href="'.h(a_url('csv_import').'#dev_act').'"><i class="fa fa-file-excel-o"></i> นำเข้า / ดาวน์โหลดรายการกิจกรรมเป็นไฟล์ CSV</a></div>';
     if (is_string($r)) {
         $r = $link.$r;
     }
     if (is_array($r) && isset($r[1]) && is_string($r[1])) {
-        $r[1] = '<div style="width:983px;margin:0 auto 8px;text-align:right;font-size:13px"><a href="'.h(a_url('csv_import').'#dev_act').'"><i class="fa fa-file-excel-o"></i> นำเข้า / ดาวน์โหลดรายการกิจกรรมเป็นไฟล์ CSV</a></div>'.$r[1];
+        $r[1] = $warn.'<div style="width:983px;margin:0 auto 8px;text-align:right;font-size:13px"><a href="'.h(a_url('csv_import').'#dev_act').'"><i class="fa fa-file-excel-o"></i> นำเข้า / ดาวน์โหลดรายการกิจกรรมเป็นไฟล์ CSV</a></div>'.$r[1];
     }
     return $r;
 }
@@ -1206,6 +1208,7 @@ function rows_task_study_record_ActRecord()
         .'function actFull(){var a=document.querySelectorAll("input.ah");for(var i=0;i<a.length;i++){a[i].value=ACT_FULL;actRes(a[i].getAttribute("data-g"));}}</script>';
     $info = '<div style="width:983px;margin:0 auto 10px;text-align:left;font-size:20px;font-family:TH Sarabun New"><b>'.h($c['course_code'].' '.$c['course_name']).'</b> &nbsp; ระดับชั้น '.h($room ? class_room_short($c['class'], $room) : class_short($c['class']))
         .' &nbsp; เวลาเรียน '.$full.' ชั่วโมง &nbsp; <span class="gray_12" style="font-size:13px">(เข้าร่วมกิจกรรมร้อยละ 80 ขึ้นไป และผ่านการปฏิบัติกิจกรรม = ผ)</span>'
+        .($full <= 0 ? '<div style="color:#CC0000;font-size:19px;margin-top:4px">กิจกรรมนี้ยังไม่ได้กำหนดชั่วโมงเต็ม — ระบบจะให้ผล "ผ" ทุกคนที่มีชั่วโมง ไม่ว่าจะเข้าร่วมกี่ชั่วโมง แจ้งฝ่ายวิชาการให้กำหนดชั่วโมงที่ หลักสูตร > กิจกรรมพัฒนาผู้เรียน</div>' : '')
         .($lock ? '<div style="color:#CC0000;font-size:19px;margin-top:4px">ยืนยันผลการประเมินแล้ว ไม่สามารถแก้ไขได้ (ยกเลิกการยืนยันที่หน้าบันทึกผลการเรียนก่อน)</div>' : '').'</div>';
     $btns = btn('กลับ', '?module=task&option=study_record', 'back').($lock ? '' : ' <a href="javascript:void(0);" onclick="actFull();" id="pinkgreenbtns" style="margin-left:4px">เต็มเวลาทุกคน</a>'
         .' <a href="javascript:void(0);" onclick="document.forms.actrec.submit();" id="pinkgreenbtns" style="margin-left:4px"><img src="../icon_tools/vec_add_white.png" border="0" height="16"/> บันทึกผลกิจกรรม</a>');

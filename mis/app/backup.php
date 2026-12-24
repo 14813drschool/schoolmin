@@ -160,7 +160,55 @@ function adm_backup(bool $post)
         .'• ควรสำรองเป็นประจำ เช่น ทุกสัปดาห์ และก่อนแก้ไขข้อมูลจำนวนมาก (นำเข้า CSV เลื่อนชั้น ปิดภาคเรียน)<br>'
         .'• ไฟล์นี้มี<b>ข้อมูลส่วนบุคคล</b> (เลขประจำตัวประชาชน ผลการเรียน ข้อมูลการเงิน) เก็บไว้ในที่ปลอดภัย ไม่ส่งต่อหรือแชร์ลิงก์สาธารณะ<br>'
         .'• รวมค่าตั้งค่าของระบบ (ข้อมูลโรงเรียน ปีการศึกษา ภาคเรียน) · รูปภาพและไฟล์แนบ (รูปนักเรียน ลายเซ็น PDF สลิป) ไม่อยู่ในไฟล์นี้<br>'
-        .'• นำข้อมูลกลับ: นำเข้าไฟล์ .sql (หลังแตกไฟล์ .gz) ในฐานข้อมูล MySQL / TiDB — แนะนำให้ติดต่อผู้ดูแลระบบก่อนนำกลับ เพราะจะแทนที่ข้อมูลปัจจุบันทั้งหมด</div>';
+        .'• นำข้อมูลกลับ: ใช้ "กู้คืนข้อมูลจากไฟล์สำรอง" ด้านล่าง (เฉพาะผู้ดูแลระบบ) — จะแทนที่ข้อมูลปัจจุบันทั้งหมดด้วยข้อมูลในไฟล์</div>';
     return $js.$note.'<div style="width:983px;margin:0 auto 8px;text-align:left;font-size:14px" id="bkMsg"></div>'
-        .list_table('ข้อมูลในระบบ (จำนวนแถวโดยประมาณ)', [['ที่', ' style="width:40px;text-align:center"'], 'ตาราง', ['จำนวนแถว', ' style="text-align:right"'], ['ขนาด', ' style="text-align:right"'], ['สถานะ', ' style="width:90px;text-align:center"']], $rows, '', $btn);
+        .list_table('ข้อมูลในระบบ (จำนวนแถวโดยประมาณ)', [['ที่', ' style="width:40px;text-align:center"'], 'ตาราง', ['จำนวนแถว', ' style="text-align:right"'], ['ขนาด', ' style="text-align:right"'], ['สถานะ', ' style="width:90px;text-align:center"']], $rows, '', $btn)
+        .restore_box();
+}
+
+/** กล่องกู้คืนข้อมูลจากไฟล์สำรอง (เฉพาะผู้ดูแลระบบสูงสุด) */
+function restore_box(): string
+{
+    $u = me();
+    if (!$u || (int) $u['status'] !== 1) {
+        return '<div style="width:983px;margin:16px auto;text-align:left" class="gray_12">กู้คืนข้อมูลจากไฟล์สำรอง: ใช้ได้เฉพาะผู้ดูแลระบบ</div>';
+    }
+    $tok = restore_token((int) $u['id']);
+    if ($tok === '') {
+        return '<div style="width:983px;margin:16px auto;text-align:left;color:#C0392B">กู้คืนข้อมูล: ไม่พบค่าการเชื่อมต่อฐานข้อมูลสำหรับสร้างรหัสยืนยัน</div>';
+    }
+    $word = 'กู้คืนข้อมูล';
+    $js = '<script src="../scripts/pako_inflate.min.js"></script><script>(function(){var TOK='.json_encode($tok).',URL="../restore.php",WORD='.json_encode($word, JSON_UNESCAPED_UNICODE).',LIM=1500000,busy=false;'
+        .'var $=function(i){return document.getElementById(i)};'
+        .'function chk(){var f=$("rsFile").files[0];$("rsGo").disabled=!(f&&$("rsBk").checked&&$("rsWord").value.trim()===WORD)||busy}'
+        .'["rsFile","rsBk","rsWord"].forEach(function(i){$(i).addEventListener("input",chk);$(i).addEventListener("change",chk)});'
+        .'function msg(h,c){$("rsMsg").innerHTML="<span style=\"color:"+(c||"#2471A3")+"\">"+h+"</span>"}'
+        .'async function send(list){for(var k=0;k<3;k++){var r;try{r=await fetch(URL,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Restore-Token":TOK},body:JSON.stringify({sql:list})})}catch(e){await new Promise(function(z){setTimeout(z,2000)});continue}'
+        .'var j=null;try{j=await r.json()}catch(e){}if(j&&j.ok)return j.n;if(j&&j.error)throw new Error(j.error);await new Promise(function(z){setTimeout(z,2000)})}throw new Error("เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ")}'
+        // คำสั่ง INSERT ที่ใหญ่เกินส่งครั้งเดียว: แบ่งเป็นแถว ๆ
+        .'function split(s){if(s.length<=LIM*1.6)return[s];var nl=s.indexOf("\n"),head=s.slice(0,nl),lines=s.slice(nl+1).split(",\n"),out=[],cur=[],sz=0;if(!/^(INSERT|REPLACE) INTO /.test(head))return[s];'
+        .'lines.forEach(function(l){if(sz+l.length>LIM&&cur.length){out.push(head+"\n"+cur.join(",\n"));cur=[];sz=0}cur.push(l);sz+=l.length});if(cur.length)out.push(head+"\n"+cur.join(",\n"));return out}'
+        .'window.rsStart=async function(){if(busy)return;var f=$("rsFile").files[0];if(!f)return;busy=true;chk();var gz=/\.gz$/i.test(f.name),inf=null,parts=[],dec=new TextDecoder("utf-8"),buf="",batch=[],bsz=0,stm=0,tbl=0,STEP=1048576;'
+        .'if(gz){inf=new pako.Inflate();inf.onData=function(c){parts.push(c)}}'
+        .'async function flush(){if(!batch.length)return;await send(batch);batch=[];bsz=0}'
+        .'async function add(s){s=s.split("\n").filter(function(l){return l.indexOf("--")!==0}).join("\n").trim();if(!s)return;if(/^SET /.test(s))return;if(/^DROP TABLE/.test(s))tbl++;'
+        .'var pcs=split(s);for(var q=0;q<pcs.length;q++){var p=pcs[q];if(bsz+p.length>LIM&&batch.length&&!/^CREATE TABLE/.test(p))await flush();batch.push(p);bsz+=p.length;stm++}}'
+        .'try{for(var off=0;off<f.size;off+=STEP){var u8=new Uint8Array(await f.slice(off,off+STEP).arrayBuffer()),last=off+STEP>=f.size,txt="";'
+        .'if(gz){inf.push(u8,last);if(inf.err)throw new Error("แตกไฟล์ไม่สำเร็จ ("+inf.msg+") ไฟล์อาจไม่ใช่ไฟล์สำรองของระบบ");parts.forEach(function(c){txt+=dec.decode(c,{stream:true})});parts=[]}else{txt=dec.decode(u8,{stream:!last})}'
+        .'buf+=txt;if(off===0&&buf.indexOf("-- สำรองข้อมูลระบบสารสนเทศโรงเรียน")!==0)throw new Error("ไฟล์นี้ไม่ใช่ไฟล์สำรองข้อมูลของระบบ (ต้องเป็นไฟล์ที่ดาวน์โหลดจากปุ่มด้านบน)");'
+        .'var i;while((i=buf.indexOf(";\n"))>=0){var s=buf.slice(0,i);buf=buf.slice(i+2);await add(s)}'
+        .'msg("กำลังกู้คืน… "+Math.min(100,Math.round((off+STEP)*100/f.size))+"% ("+tbl+" ตาราง, "+stm+" คำสั่ง) ห้ามปิดหน้านี้")}'
+        .'await add(buf);await flush();'
+        .'msg("<b>กู้คืนข้อมูลเสร็จแล้ว</b> "+tbl+" ตาราง ("+stm+" คำสั่ง) — กรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่","#1E8449")}'
+        .'catch(e){msg("<b>กู้คืนไม่สำเร็จ:</b> "+e.message+" — ข้อมูลอาจถูกกู้คืนไปบางส่วน กด \"เริ่มกู้คืน\" ใหม่ด้วยไฟล์เดิมได้ (ระบบจะแทนที่ทุกตารางอีกครั้ง)","#C0392B")}busy=false;chk()}})();</script>';
+    return '<div style="width:983px;margin:20px auto 10px;text-align:left;font-size:14px;background:#FDEDEC;border:1px solid #E6B0AA;border-radius:4px;padding:12px 14px;line-height:1.7">'
+        .'<div style="font-size:16px;font-weight:bold;color:#922B21;margin-bottom:4px"><i class="fa fa-history"></i> กู้คืนข้อมูลจากไฟล์สำรอง</div>'
+        .'• ข้อมูลปัจจุบัน<b>ทุกตาราง</b>จะถูกแทนที่ด้วยข้อมูลในไฟล์ (ข้อมูลที่เพิ่มหลังวันที่สำรองจะหายไป) ไม่สามารถย้อนกลับได้<br>'
+        .'• ใช้ได้เฉพาะไฟล์ .sql.gz ที่ดาวน์โหลดจากปุ่มด้านบน · ค่าตั้งค่าระบบในไฟล์จะถูกนำกลับด้วย · รูปภาพและไฟล์แนบไม่เปลี่ยน<br>'
+        .'• ระหว่างกู้คืนควรให้ผู้ใช้อื่นหยุดใช้งานระบบ และห้ามปิดหน้านี้จนกว่าจะขึ้นว่าเสร็จ · เมื่อเสร็จให้ออกจากระบบแล้วเข้าใหม่<br>'
+        .'<div style="margin-top:10px">ไฟล์สำรอง <input type="file" id="rsFile" accept=".gz,.sql"/></div>'
+        .'<div style="margin-top:6px"><label style="cursor:pointer"><input type="checkbox" id="rsBk"/> ฉันกด "ดาวน์โหลดข้อมูลทั้งหมด" เก็บข้อมูลปัจจุบันไว้แล้ว</label></div>'
+        .'<div style="margin-top:6px">พิมพ์คำว่า <b>'.$word.'</b> เพื่อยืนยัน <input type="text" id="rsWord" autocomplete="off" style="width:140px"/> '
+        .'<button type="button" id="rsGo" disabled onclick="rsStart()" style="background:#C0392B;color:#fff;border:1px solid #922B21;border-radius:3px;padding:4px 14px;cursor:pointer">เริ่มกู้คืน</button></div>'
+        .'<div id="rsMsg" style="margin-top:8px"></div></div>'.$js;
 }

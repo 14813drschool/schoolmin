@@ -1,0 +1,19 @@
+/*
+ * touch.css — เฉพาะ iPad / แท็บเล็ต / มือถือ (หน้าจอสัมผัส ไม่มีเมาส์) ไม่มีผลกับคอมพิวเตอร์
+ * ช่องกรอกคะแนนใหญ่ขึ้นให้แตะง่าย และตัวอักษร 16px เพื่อไม่ให้ iPad/iPhone ซูมหน้าจอทุกครั้งที่แตะช่อง
+ */
+@media (hover: none) and (pointer: coarse) {
+  table input[type="text"], table input[type="number"], table input:not([type]), table select, table textarea,
+  .rec-in, input.gi, input.ah {
+    font-size: 16px !important;
+    min-height: 32px;
+    box-sizing: border-box;
+  }
+  .rec-in, input.gi { min-width: 46px; }
+  table input[type="checkbox"], table input[type="radio"] {
+    width: 22px !important;
+    height: 22px !important;
+  }
+  /* ตารางกว้างเลื่อนซ้าย-ขวาได้ลื่นด้วยนิ้ว */
+  .gr-wrap, .tabs_active { -webkit-overflow-scrolling: touch; }
+}

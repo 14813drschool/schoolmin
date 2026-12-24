@@ -99,7 +99,7 @@ function adm_grade_edit(bool $post)
     }
     [$y, $t] = array_map('intval', explode('/', $ytk));
     $f = pick_form('grade_edit', ['student' => ['นักเรียน', ['' => '- เลือกนักเรียน -'] + student_options(), $sid], 'yt' => ['ภาคเรียน', $terms, $ytk]]);
-    $note = '<p style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">บันทึก/แก้ไขผลการเรียนของนักเรียนรายบุคคลทุกรายวิชาในภาคเรียนที่เลือก (ย้อนหลังได้) — ระบบคิดผลการเรียนให้อัตโนมัติจากคะแนนรวมเหมือนหน้าบันทึกผลการเรียนของครู (รวมต่ำกว่า 50 = 0, กิจกรรม = ผ/มผ) เว้นคะแนนว่างทั้งสองช่อง = ยังไม่มีผลการเรียน</p>';
+    $note = '<p style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">บันทึก/แก้ไขผลการเรียนของนักเรียนรายบุคคลทุกรายวิชาในภาคเรียนที่เลือก (ย้อนหลังได้) — ระบบคิดผลการเรียนให้อัตโนมัติจากคะแนนรวมเหมือนหน้าบันทึกผลการเรียนของครู (รวมต่ำกว่า 50 = 0) เว้นคะแนนว่างทั้งสองช่อง = ยังไม่มีผลการเรียน — กด "รายหน่วย" เพื่อดู/แก้คะแนนรายหน่วยของรายวิชานั้น, กิจกรรมพัฒนาผู้เรียนบันทึกเป็นชั่วโมงเข้าร่วมเหมือนหน้าครู</p>';
     if (!$sid || !($s = student_head($sid))) {
         return $f.$note;
     }
@@ -107,7 +107,7 @@ function adm_grade_edit(bool $post)
     if ($post && $act === 'save') {
         foreach ((array) ($_POST['g'] ?? []) as $gid => $d) {
             $gid = (int) $gid;
-            $row = q1('SELECT G.`id`, G.`midterm`, G.`final`, G.`grade`, C.`type` FROM {grade} G JOIN {course} C ON C.`id`=G.`course_id` WHERE G.`id`=? AND G.`student_id`=? AND C.`year`=? AND C.`term`=?', [$gid, $sid, $y, $t]);
+            $row = q1('SELECT G.`id`, G.`midterm`, G.`final`, G.`grade`, C.`type`, C.`period`, C.`course_code`, C.`year`, C.`term` FROM {grade} G JOIN {course} C ON C.`id`=G.`course_id` WHERE G.`id`=? AND G.`student_id`=? AND C.`year`=? AND C.`term`=?', [$gid, $sid, $y, $t]);
             if (!$row) {
                 continue;
             }
@@ -120,6 +120,26 @@ function adm_grade_edit(bool $post)
                 md_set('rec_split', $gid, '', '', null);
                 continue;
             }
+            // กิจกรรมพัฒนาผู้เรียน: บันทึกชั่วโมงเข้าร่วม + ไม่ผ่านการปฏิบัติ เหมือนหน้าบันทึกผลกิจกรรมของครู
+            if ((int) $row['type'] === 9) {
+                if (!isset($d['hr'])) {
+                    continue;
+                }
+                $v = trim((string) $d['hr']);
+                if ($v !== '' && !is_numeric($v)) {
+                    continue;
+                }
+                $hr = $v === '' ? '' : (string) max(0, min(999, round((float) $v, 1)));
+                $fail = !empty($d['fail']);
+                if ($hr === (string) (act_hours([$gid])[$gid] ?? '') && $fail === (md_get('act_fail', $gid) !== null)) {
+                    continue; // ไม่เปลี่ยน: คงผลเดิม
+                }
+                md_set('act_hr', $gid, '', '', $hr !== '' ? $hr : null);
+                md_set('act_fail', $gid, '', '', $fail ? '1' : null);
+                $res = act_result($hr, (int) $row['period'], $fail);
+                q('UPDATE {grade} SET `grade`=? WHERE `id`=?', [$res !== '' ? $res : null, $gid]);
+                continue;
+            }
             // 3 ช่องเหมือนหน้าครู: คะแนนเก็บ (รายหน่วย) + กลางภาค = midterm, ปลายภาค = final, เก็บแยกไว้ใน rec_split (u|m)
             $ru = trim((string) ($d['unit'] ?? ''));
             $rm = trim((string) ($d['mid'] ?? ''));
@@ -127,14 +147,33 @@ function adm_grade_edit(bool $post)
             if (($ru !== '' && !is_numeric($ru)) || ($rm !== '' && !is_numeric($rm)) || ($rf !== '' && !is_numeric($rf))) {
                 continue;
             }
+            // คะแนนรายหน่วย (เปิดดูรายหน่วยแล้วแก้): บันทึกคะแนนรายภาระงานเหมือนหน้าครู คะแนนเก็บ = ผลรวม
+            $tsx = false;
+            if (!empty($d['tsx']) && ($units = d_units($row))) {
+                $sc = [];
+                $usum = 0.0;
+                foreach ($units as $un => $u) {
+                    foreach ($u['tasks'] as $tn => $tk) {
+                        $tv = trim((string) ($_POST['ts'][$gid][$un.'.'.$tn] ?? ''));
+                        if ($tv !== '' && is_numeric($tv)) {
+                            $tv = max(0, min((float) $tk['mark'] ?: 100, (float) $tv));
+                            $sc[$un.'.'.$tn] = $tv;
+                            $usum += $tv;
+                        }
+                    }
+                }
+                md_set('tscore', $gid, '', '', $sc ? json_encode($sc) : null);
+                $ru = $sc ? (string) round($usum, 2) : '';
+                $tsx = true;
+            }
             [$ou, $om] = ge_split($gid, $row);
             $of = ge_blank($row) || $row['final'] === null ? '' : (string) (int) $row['final'];
             $nz = fn($v) => $v === '' ? '' : rtrim(rtrim(number_format((float) $v, 2, '.', ''), '0'), '.');
             $examsDone = $rm !== '' && $rf !== '';
-            if ($nz($ru) === $nz($ou) && $nz($rm) === $nz($om) && $nz($rf) === $nz($of) && ($examsDone || (string) $row['grade'] === '')) {
+            if (!$tsx && $nz($ru) === $nz($ou) && $nz($rm) === $nz($om) && $nz($rf) === $nz($of) && ($examsDone || (string) $row['grade'] === '')) {
                 continue; // คะแนนไม่เปลี่ยน: คงผลการเรียนเดิม (รวม ร / มส / ผลแก้ตัว)
             }
-            if (empty($d['locked'])) {
+            if (empty($d['locked']) || $tsx) {
                 md_set('rec_split', $gid, '', '', $ru === '' && $rm === '' ? null : $nz($ru).'|'.$nz($rm));
             }
             // ช่องว่าง = ยังไม่มีคะแนน (เก็บเป็นค่าว่างแบบหน้าครู ไม่ใช่ 0)
@@ -166,13 +205,38 @@ function adm_grade_edit(bool $post)
         }
         admin_done('grade_edit', '&student='.$sid.'&yt='.rawurlencode($ytk));
     }
-    $gs = act_sort(q('SELECT G.*, C.`course_code`, C.`course_name`, C.`credit`, C.`type` ctype, C.`class` cclass, C.`year`, C.`term` FROM {grade} G JOIN {course} C ON C.`id`=G.`course_id` WHERE G.`student_id`=? AND C.`year`=? AND C.`term`=? ORDER BY C.`type`, C.`course_code`', [$sid, $y, $t]));
+    $gs = act_sort(q('SELECT G.*, C.`course_code`, C.`course_name`, C.`credit`, C.`type` ctype, C.`class` cclass, C.`year`, C.`term`, C.`period` FROM {grade} G JOIN {course} C ON C.`id`=G.`course_id` WHERE G.`student_id`=? AND C.`year`=? AND C.`term`=? ORDER BY C.`type`, C.`course_code`', [$sid, $y, $t]));
     usort($gs, fn($a, $b) => [(int) $a['ctype'], sara_rank((string) $a['course_code']), (string) $a['course_code']] <=> [(int) $b['ctype'], sara_rank((string) $b['course_code']), (string) $b['course_code']]);
     $base = a_url('grade_edit', '&student='.$sid.'&yt='.rawurlencode($ytk));
     $rows = '';
     $maxs = null;
+    // กิจกรรม: ชั่วโมงเข้าร่วม / ไม่ผ่านการปฏิบัติ (ข้อมูลเดียวกับหน้าบันทึกผลกิจกรรมของครู)
+    $actGids = array_map(fn($g) => (int) $g['id'], array_filter($gs, fn($g) => (int) $g['ctype'] === 9));
+    $actHr = act_hours($actGids);
+    $actFail = [];
+    foreach ($actGids ? md_rows('act_fail', $actGids) : [] as $r) {
+        $actFail[(int) $r['r1']] = true;
+    }
     foreach ($gs as $i => $g) {
         $gid = (int) $g['id'];
+        if ((int) $g['ctype'] === 9) {
+            if (($grp ?? null) !== 9) {
+                $grp = 9;
+                $rows .= group_row(GROUP_TITLES[9], 11)
+                    .'<tr><th class="b">ที่</th><th class="b">รหัสกิจกรรม</th><th class="b">กิจกรรม</th><th class="b">ประเภท</th><th class="b">เวลาเรียน (ชม.)</th><th class="b" colspan="2">เวลาเข้าร่วม (ชั่วโมง)</th>'
+                    .'<th class="b">ไม่ผ่านการปฏิบัติ</th><th class="b">ร้อยละ</th><th class="b">ผลการประเมิน</th><th class="b">ลบ</th></tr>';
+            }
+            $full = (int) $g['period'];
+            $hr = (string) ($actHr[$gid] ?? '');
+            $res = (string) $g['grade'];
+            $rows .= '<tr id="gr'.$gid.'" class="ge-act" data-full="'.$full.'"><td class="c">'.($i + 1).'</td><td class="c">'.h($g['course_code']).'</td><td>'.h($g['course_name']).'</td><td class="c">'.h(COURSE_TYPES[9]).'</td><td class="c">'.($full > 0 ? $full : '<b style="color:#C0392B" title="ยังไม่ได้กำหนดชั่วโมงเต็ม (ผลจะเป็น ผ ทุกคนที่มีชั่วโมง) — กำหนดที่ หลักสูตร > กิจกรรมพัฒนาผู้เรียน">0 ⚠</b>').'</td>'
+                .'<td class="c" colspan="2"><input type="text" name="g['.$gid.'][hr]" value="'.h($hr).'" class="rec-in ge-hr" data-max="999" inputmode="decimal" autocomplete="off" style="width:60px" maxlength="5"/></td>'
+                .'<td class="c"><input type="checkbox" name="g['.$gid.'][fail]" value="1" class="ge-fail"'.(isset($actFail[$gid]) ? ' checked' : '').' style="width:auto;height:auto"/></td>'
+                .'<td class="c sum ge-pc">'.($hr !== '' && $full ? number_format((float) $hr * 100 / $full, 0) : '').'</td>'
+                .'<td class="c sum"><b class="ge-ar '.($res === 'มผ' ? 'bad' : 'ok').'">'.h($res).'</b></td>'
+                .'<td class="c fix"><label title="ลบกิจกรรมนี้ออกจากผลการเรียนของนักเรียน" style="font:12px Tahoma;cursor:pointer"><input type="checkbox" name="g['.$gid.'][del]" value="1"/> ลบ</label></td></tr>';
+            continue;
+        }
         $blank = ge_blank($g);
         [$rwU, $rwM, $rwF] = score_ratio();
         $finMax = function_exists('d_exam') ? (float) (d_exam($g, 'final')['mark'] ?? $rwF) : (float) $rwF;
@@ -180,7 +244,8 @@ function adm_grade_edit(bool $post)
         $unitMax = max(0, 100 - $finMax - $midMax);
         // รายวิชาที่ออกแบบหน่วยและครูบันทึกคะแนนรายหน่วยแล้ว: คะแนนเก็บคิดจากหน้าครู (แก้ไขที่หน้าครู)
         $ts = function_exists('task_scores') ? (task_scores([$gid])[$gid] ?? []) : [];
-        $lockU = $ts && function_exists('d_units') && d_units($g);
+        $units = function_exists('d_units') ? d_units($g) : [];
+        $lockU = $ts && $units;
         [$uOld, $mOld] = ge_split($gid, $g);
         if ($lockU) {
             $uOld = (string) array_sum(array_map('floatval', array_filter($ts, 'is_numeric')));
@@ -199,11 +264,44 @@ function adm_grade_edit(bool $post)
             $grp = (int) $g['ctype'];
             $rows .= group_row(GROUP_TITLES[$grp] ?? 'หมวดวิชาอื่น ๆ', 11);
         }
-        $rows .= '<tr><td class="c">'.($i + 1).'</td><td class="c">'.h($g['course_code']).'</td><td>'.h($g['course_name']).'</td><td class="c">'.h(COURSE_TYPES[(int) $g['ctype']] ?? '').'</td><td class="c">'.h((string) $g['credit']).'</td>'
+        // ดูรายหน่วย: แท็บหน่วยการเรียนรู้แบบหน้าบันทึกผลการเรียนของครู (เปิดได้ทีละรายวิชา)
+        $udBtn = '';
+        $ud = '';
+        if ($units) {
+            $udBtn = '<a href="javascript:void(0)" class="ge-udb" data-g="'.$gid.'" onclick="geUd('.$gid.')"><i class="fa fa-th-list"></i> รายหน่วย</a>';
+            $utabs = '';
+            $upanes = '';
+            $allMark = array_sum(array_map(fn($u) => (float) $u['mark'], $units));
+            $ui = 0;
+            foreach ($units as $un => $u) {
+                $th = '';
+                $mx = '';
+                $cells = '';
+                $usum = 0.0;
+                foreach ($u['tasks'] as $tn => $tk) {
+                    $v = $ts[$un.'.'.$tn] ?? '';
+                    $usum += (float) $v;
+                    $th .= '<th class="vt"><div>'.h($tn.'.'.$tk['title']).'</div></th>';
+                    $mx .= '<td>'.h((string) (float) $tk['mark']).'</td>';
+                    $cells .= '<td class="c"><input type="text" name="ts['.$gid.']['.$un.'.'.$tn.']" value="'.h((string) $v).'" data-max="'.h((string) (float) $tk['mark']).'" class="rec-in ge-ts" inputmode="decimal" autocomplete="off"/></td>';
+                }
+                $n = count($u['tasks']);
+                $utabs .= '<a href="javascript:void(0)" class="ge-ut'.($ui ? '' : ' on').'" data-p="'.$ui.'">หน่วยที่ '.$un.'</a>';
+                $upanes .= '<div class="ge-up" data-p="'.$ui.'"'.($ui ? ' style="display:none"' : '').'><table class="rec u"><tr><th colspan="'.($n + 2).'" class="big">คะแนนประจำหน่วยการเรียนรู้ที่ '.$un.'</th></tr>'
+                    .'<tr><th colspan="'.($n + 1).'">'.h($u['title']).'</th><th>รวม</th></tr><tr>'.$th.'<th class="b" style="width:60px">รวม</th><th class="b" style="width:60px">เต็ม</th></tr>'
+                    .'<tr class="max">'.$mx.'<td>'.h((string) (float) $u['mark']).'</td><td>'.h((string) $allMark).'</td></tr>'
+                    .'<tr>'.($n ? $cells : '<td class="c" style="color:#888">ยังไม่มีภาระงานในหน่วยนี้</td>').'<td class="c u-sum ge-us">'.h((string) $usum).'</td><td class="c u-sum ge-ua"></td></tr></table></div>';
+                $ui++;
+            }
+            $ud = '<tr id="ud'.$gid.'" class="ge-ud" style="display:none"><td colspan="11" style="background:#FAFFF0;padding:8px"><input type="hidden" name="g['.$gid.'][tsx]" value="" class="ge-tsx"/>'
+                .'<div style="margin-bottom:6px;font:bold 13px Tahoma">คะแนนรายหน่วย '.h($g['course_code'].' '.$g['course_name']).' <span class="gray_12" style="font-weight:normal">— แก้แล้วคะแนนเก็บของรายวิชานี้จะคิดจากผลรวมรายหน่วย กด "บันทึกผลการเรียน" ด้านล่างเพื่อบันทึก</span></div>'
+                .'<div class="ge-uts">'.$utabs.'</div>'.$upanes.'</td></tr>';
+        }
+        $rows .= '<tr id="gr'.$gid.'"><td class="c">'.($i + 1).'</td><td class="c">'.h($g['course_code']).'</td><td>'.h($g['course_name']).($udBtn ? ' <span style="float:right">'.$udBtn.'</span>' : '').'</td><td class="c">'.h(COURSE_TYPES[(int) $g['ctype']] ?? '').'</td><td class="c">'.h((string) $g['credit']).'</td>'
             .'<td class="c">'.$num('unit', $uOld, $unitMax, $lockU).($lockU ? '<input type="hidden" name="g['.$gid.'][locked]" value="1"/>' : '').'</td><td class="c">'.$num('mid', $mOld, $midMax).'</td><td class="c">'.$num('fin', $blank ? '' : $g['final'], $finMax).'</td>'
             .'<td class="c sum"><b class="ge-t '.($tot < PASS_SCORE ? 'bad' : 'ok').'">'.($blank ? '' : $tot).'</b></td>'
             .'<td class="c sum"><b class="ge-g '.($bad ? 'bad' : 'ok').'" data-type="'.(int) $g['ctype'].'">'.h($gt).'</b></td>'
-            .'<td class="c fix"><label title="ลบรายวิชานี้ออกจากผลการเรียนของนักเรียน" style="font:12px Tahoma;cursor:pointer"><input type="checkbox" name="g['.$gid.'][del]" value="1"/> ลบ</label></td></tr>';
+            .'<td class="c fix"><label title="ลบรายวิชานี้ออกจากผลการเรียนของนักเรียน" style="font:12px Tahoma;cursor:pointer"><input type="checkbox" name="g['.$gid.'][del]" value="1"/> ลบ</label></td></tr>'.$ud;
     }
     $gpa = gpa_of(array_filter($gs, fn($g) => (int) $g['ctype'] !== 9));
     $lv = gpax_levels(student_grades($sid));
@@ -239,7 +337,19 @@ function adm_grade_edit(bool $post)
         .'if(!n||v[1]===""||v[2]===""){t.text(n?Math.round(v.reduce(function(a,x){return a+(parseFloat(x)||0)},0)):"");g.text("");return}var s=0;v.forEach(function(x){s+=parseFloat(x)||0});s=Math.round(s);t.text(s).removeClass("ok bad").addClass(s<50?"bad":"ok");var r;'
         .'if(g.attr("data-type")==="9"){r=s>=50?"ผ":"มผ"}else if(n<v.length){r="ร"}else if(s<50){r="0"}else{r="0";for(var k=0;k<GE_SCALE.length;k++){if(s>=GE_SCALE[k][0]){r=GE_SCALE[k][1];break}}}'
         .'g.text(r).removeClass("ok bad").addClass(r==="0"||r==="มผ"||r==="ร"?"bad":"ok")}'
-        .'function geSubmit(){var bad=$(".ge-n").filter(function(){return geBadVal(this)});if(bad.length){var i=bad.get(0),v=i.value.trim();geMsg(/^\\d+(\\.\\d+)?$/.test(v)?"ไม่อนุญาตให้บันทึกคะแนนมากกว่า "+(Math.round(parseFloat($(i).attr("data-max"))*100)/100)+" คะแนน":"โปรดระบุคะแนนเป็นตัวเลขเท่านั้น",function(){i.focus()});return}document.forms.ge.submit()}'
+        // รายหน่วย: เปิดได้ทีละรายวิชา / สลับแท็บหน่วย / คะแนนเก็บ = ผลรวมคะแนนรายภาระงาน
+        .'function geUd(g){$(".ge-ud").each(function(){if(this.id!=="ud"+g)$(this).hide()});var r=$("#ud"+g).toggle();$(".ge-udb").removeClass("on");if(r.is(":visible")){$(".ge-udb[data-g="+g+"]").addClass("on");geUs(g)}}'
+        .'function geUs(g){var ud=$("#ud"+g),all=0,n=0;ud.find(".ge-up").each(function(){var s=0;$(this).find(".ge-ts").each(function(){var v=this.value.trim();if(v!==""&&!isNaN(v)){s+=parseFloat(v);n++}});$(this).find(".ge-us").text(Math.round(s*100)/100);all+=s});'
+        .'ud.find(".ge-ua").text(Math.round(all*100)/100);return n?Math.round(all*100)/100:""}'
+        .'function geAct(tr){var h=tr.find(".ge-hr").val().trim(),f=tr.find(".ge-fail").is(":checked"),full=parseFloat(tr.attr("data-full"))||0,r="",pc="";'
+        .'if(h!==""&&!isNaN(h)){r=(!f&&parseFloat(h)*100>=full*80)?"ผ":"มผ";pc=full?Math.round(parseFloat(h)*100/full):""}tr.find(".ge-pc").text(pc);tr.find(".ge-ar").text(r).removeClass("ok bad").addClass(r==="มผ"?"bad":"ok")}'
+        .'$(function(){$(".ge-ut").click(function(){var ud=$(this).closest(".ge-ud"),p=$(this).attr("data-p");ud.find(".ge-ut").removeClass("on");$(this).addClass("on");ud.find(".ge-up").hide().filter("[data-p="+p+"]").show()});'
+        .'$(".ge-ts").each(function(){geColor(this)}).bind("input keyup change",function(){var ud=$(this).closest(".ge-ud"),g=ud.attr("id").slice(2),u=$("#gr"+g+" input[name=\'g["+g+"][unit]\']");geColor(this);ud.find(".ge-tsx").val("1");'
+        .'u.val(geUs(g)).attr("readonly","readonly").css("background","#f2f2f2");geGrade($("#gr"+g))});'
+        .'$(".ge-hr").each(function(){geColor(this)}).bind("input keyup change",function(){geColor(this);geAct($(this).closest("tr"))});$(".ge-fail").click(function(){geAct($(this).closest("tr"))});'
+        .'$(".ge-ts,.ge-hr").bind("blur",function(){var i=this,v=i.value.trim(),mx=parseFloat($(i).attr("data-max"));if(v!==""&&!/^\\d+(\\.\\d+)?$/.test(v)){geMsg("โปรดระบุคะแนนเป็นตัวเลขเท่านั้น",function(){i.value="";$(i).trigger("change");i.focus()});return}'
+        .'if(v!==""&&mx>0&&parseFloat(v)>mx){geMsg("ไม่อนุญาตให้บันทึกคะแนนมากกว่า "+(Math.round(mx*100)/100)+" คะแนน",function(){i.value="";$(i).trigger("change");i.focus()})}})});'
+        .'function geSubmit(){var bad=$(".ge-n,.ge-ts,.ge-hr").filter(function(){return geBadVal(this)});if(bad.length){var i=bad.get(0),v=i.value.trim();geMsg(/^\\d+(\\.\\d+)?$/.test(v)?"ไม่อนุญาตให้บันทึกคะแนนมากกว่า "+(Math.round(parseFloat($(i).attr("data-max"))*100)/100)+" คะแนน":"โปรดระบุคะแนนเป็นตัวเลขเท่านั้น",function(){i.focus()});return}document.forms.ge.submit()}'
         // วางคะแนนจาก Excel / Google Sheets: กระจายลงช่อง (ระหว่างภาค, ปลายภาค) ตามแถวและคอลัมน์ เริ่มจากช่องที่วาง
         .'document.addEventListener("paste",function(e){var i=e.target;if(!i.classList||!i.classList.contains("ge-n"))return;var tx=(e.clipboardData||window.clipboardData).getData("text");if(!/[\\t\\n]/.test(tx.trim()))return;e.preventDefault();'
         .'var rows=tx.replace(/\\r/g,"").replace(/\\n+$/,"").split("\\n").map(function(r){return r.split("\\t")});var trs=$(i).closest("table").find("tr").filter(function(){return $(this).find(".ge-n").length>0}).get();'
@@ -263,7 +373,10 @@ function adm_grade_edit(bool $post)
         .'<div class="gray_12" style="margin:10px 0 4px">หรือ ถ้ายังไม่มีรายวิชาในภาคเรียนนี้ (บันทึกย้อนหลัง) กรอกเพื่อสร้างรายวิชาใหม่:</div>'
         .'รหัสวิชา '.inp('code', '', 90).' ชื่อวิชา '.inp('name', '', 200).' หน่วยกิต '.inp('credit', '1.0', 40).' ประเภท '.sel('type', COURSE_TYPES, 1, 'style="height:22px"')
         .' ระดับชั้น '.sel('class', cats('class'), (int) $s['class'], 'style="height:22px"').' <input type="submit" value="สร้างและเพิ่ม" class="general radius" style="height:25px"/></form>';
-    return d_css().rec_css().'<div class="dz">'.$bar.$info.$table.$add.'<p class="gray_12" style="margin-top:8px">ระบบคิดผลการเรียนให้อัตโนมัติจากคะแนนรวมเหมือนหน้าบันทึกผลการเรียนของครู (ยังสอบกลางภาค/ปลายภาคไม่ครบ = ยังไม่คิดเกรด, สอบครบแต่ขาดคะแนนเก็บ = ร, รวมต่ำกว่า 50 = 0, กิจกรรม = ผ/มผ) วางคะแนนจาก Excel ได้ 3 คอลัมน์ (คะแนนเก็บ, กลางภาค, ปลายภาค) — รายวิชาที่ไม่ได้แก้คะแนนจะคงผลการเรียนเดิม (เช่น ร, มส, ผลสอบแก้ตัว)</p></div>';
+    $css = '<style>.ge-udb{font:12px Tahoma;color:#1F618D!important;text-decoration:none;border:1px solid #9CCFD6;border-radius:3px;padding:1px 6px;background:#fff;white-space:nowrap}.ge-udb.on{background:#EDFCBE;border-color:#9BC53D}'
+        .'.ge-uts{margin-bottom:4px}.ge-ut{display:inline-block;font:13px Tahoma;padding:4px 10px;margin-right:3px;border:1px solid #9CCFD6;border-bottom:none;border-radius:4px 4px 0 0;background:#f3f3f3;color:#333!important;text-decoration:none}.ge-ut.on{background:#EDFCBE;font-weight:bold}'
+        .'.ge-up table.rec{width:auto;background:#fff}.ge-up th.big{white-space:nowrap}</style>';
+    return d_css().rec_css().$css.'<div class="dz">'.$bar.$info.$table.$add.'<p class="gray_12" style="margin-top:8px">ระบบคิดผลการเรียนให้อัตโนมัติจากคะแนนรวมเหมือนหน้าบันทึกผลการเรียนของครู (ยังสอบกลางภาค/ปลายภาคไม่ครบ = ยังไม่คิดเกรด, สอบครบแต่ขาดคะแนนเก็บ = ร, รวมต่ำกว่า 50 = 0) กิจกรรมพัฒนาผู้เรียน: เข้าร่วมร้อยละ 80 ขึ้นไปและผ่านการปฏิบัติกิจกรรม = ผ — วางคะแนนจาก Excel ได้ 3 คอลัมน์ (คะแนนเก็บ, กลางภาค, ปลายภาค) — รายวิชาที่ไม่ได้แก้คะแนนจะคงผลการเรียนเดิม (เช่น ร, มส, ผลสอบแก้ตัว)</p></div>';
 }
 
 /** ลำดับกลุ่มสาระการเรียนรู้ตามอักษรนำรหัสวิชา: ไทย คณิต วิทย์ สังคม สุขศึกษา ศิลปะ การงาน แล้วภาษาต่างประเทศ (อังกฤษไว้ท้าย) */

@@ -12,8 +12,13 @@ function q(string $sql, array $params = []): array
     if ($db === null) {
         $db = \Kotchasan\DB::create();
     }
+    // ประวัติการแก้ไขคะแนน/ผลการเรียน: เก็บค่าเดิมก่อนเขียนตาราง {grade}
+    $glog = function_exists('glog_before') && stripos($sql, '{grade}') !== false ? glog_before($sql, $params) : null;
     $sql = preg_replace_callback('/\{([a-z_]+)\}/', fn($m) => '`'.$db->getTableName($m[1]).'`', $sql);
     $r = $db->raw($sql, $params);
+    if ($glog !== null && $r) {
+        glog_after($glog);
+    }
     if (!$r) {
         return [];
     }

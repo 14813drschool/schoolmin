@@ -95,6 +95,11 @@ function sb_cfg(): array
         return $c;
     }
     $saved = json_decode((string) md_get('sb_cfg', 'main'), true) ?: [];
+    foreach (['org', 'memo_org', 'org_name', 'sign_pos', 'approve'] as $k) {
+        if (isset($saved[$k]) && is_string($saved[$k])) {
+            $saved[$k] = school_name_fix_text($saved[$k]); // ชื่อโรงเรียนขึ้นต้นด้วย "โรงเรียน" เสมอ
+        }
+    }
     return $c = $saved + sb_cfg_default();
 }
 
@@ -1245,6 +1250,12 @@ function adm_sb_letter_Print(bool $post)
 function sb_doc_body(string $id, array $d): string
 {
     $type = (string) ($d['type'] ?? 'ext');
+    // หนังสือที่ออกตอนชื่อโรงเรียนยังไม่มีคำว่า "โรงเรียน": เติมให้ตอนพิมพ์
+    foreach (['org', 'memo_org', 'org_name', 'place', 'to', 'sign_pos', 'ct_a', 'q_vendor', 'approve'] as $k) {
+        if (isset($d[$k]) && is_string($d[$k])) {
+            $d[$k] = school_name_fix_text($d[$k]);
+        }
+    }
     $v = fn($k) => (string) ($d[$k] ?? '');
     sb_logo_on(($d['ct_logo'] ?? '1') !== '0');
     $no = $v('no') !== '' ? sb_t($v('no')) : '<span style="display:inline-block;width:3cm"></span>';

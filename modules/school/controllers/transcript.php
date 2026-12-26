@@ -320,7 +320,7 @@ class Controller extends \Gcms\Table
             '%ROOM%' => $esc($category->get('room', $this->student->room)),
             '%YEAR%' => $esc($params['year']),
             '%TERM%' => $esc($params['term']),
-            '%SCHOOLNAME%' => $esc(self::$cfg->school_name),
+            '%SCHOOLNAME%' => $esc(preg_replace('/^(?!โรงเรียน|วิทยาลัย|สถาบัน|ศูนย์)(?=\S)/u', 'โรงเรียน', trim((string) self::$cfg->school_name))), // ขึ้นต้นด้วย "โรงเรียน" เสมอ
             '%SCHOOLPROVINCE%' => $esc(\Kotchasan\Province::get((string) self::$cfg->provinceID, '', empty(self::$cfg->country) ? 'TH' : self::$cfg->country)),
             '%THEAD%' => $thead,
             '%TBODY%' => $tbody

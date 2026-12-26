@@ -45,13 +45,40 @@ function cfg($key, $default = null)
     // ค่าที่ระบบเพิ่มเอง (ปีการศึกษา ภาคเรียน ข้อมูลโรงเรียน) Kotchasan ไม่ได้โหลดไว้ จึงอ่านจากไฟล์ตั้งค่าโดยตรง
     static $file = null;
     if (isset(\Kotchasan::$cfg->$key)) {
-        return \Kotchasan::$cfg->$key;
+        $v = \Kotchasan::$cfg->$key;
+    } else {
+        if ($file === null) {
+            $f = ROOT_PATH.'settings/config.php';
+            $file = is_file($f) ? (array) (include $f) : [];
+        }
+        $v = $file[$key] ?? $default;
     }
-    if ($file === null) {
-        $f = ROOT_PATH.'settings/config.php';
-        $file = is_file($f) ? (array) (include $f) : [];
+    return $key === 'school_name' ? school_name_full($v) : $v;
+}
+
+/** ชื่อโรงเรียนขึ้นต้นด้วย "โรงเรียน" เสมอ (ตั้งค่าไว้ว่า "ดรุณราษฎร์วิทยา" หรือ "โรงเรียนดรุณราษฎร์วิทยา" ก็แสดงเหมือนกันทุกหน้า) */
+function school_name_full($v)
+{
+    if (!is_string($v)) {
+        return $v;
     }
-    return $file[$key] ?? $default;
+    $n = trim($v);
+    if ($n === '' || preg_match('/^(โรงเรียน|วิทยาลัย|สถาบัน|ศูนย์)/u', $n)) {
+        return $n === '' ? $v : $n;
+    }
+    return 'โรงเรียน'.$n;
+}
+
+/** ข้อความที่บันทึกไว้ตอนชื่อโรงเรียนยังไม่มีคำว่า "โรงเรียน" (เช่น "ผู้อำนวยการดรุณราษฎร์วิทยา"): เติม "โรงเรียน" หน้าชื่อ */
+function school_name_fix_text(string $t): string
+{
+    static $re = null;
+    if ($re === null) {
+        $full = (string) cfg('school_name', '');
+        $bare = trim((string) preg_replace('/^โรงเรียน/u', '', $full));
+        $re = $bare !== '' && $bare !== $full ? ['/(?<!โรงเรียน)'.preg_quote($bare, '/').'/u', $full] : false;
+    }
+    return $re && $t !== '' ? (string) preg_replace($re[0], $re[1], $t) : $t;
 }
 
 const TH_MONTHS = ['', 'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];

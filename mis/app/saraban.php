@@ -70,7 +70,7 @@ const SB_FIELDS = [
     'q_deliver' => ['quote'],
     'q_plans' => ['quote'],
     'ct_cust' => ['contract'],
-    'ct_logo' => ['contract'],
+    'ct_logo' => ['ext', 'memo', 'stamp', 'order', 'announce', 'cert', 'petition', 'quote', 'invoice', 'contract'], // ติ๊กเปิด/ปิดตรา (ครุฑ / โลโก้โรงเรียน)
     'ct_a' => ['contract'],
     'ct_la' => ['contract'],
     'ct_b' => ['contract'],
@@ -429,7 +429,8 @@ function sb_form(string $id, string $type): array
         'inv_qr' => ['QR พร้อมเพย์', '<label><input type="checkbox" name="inv_qr" value="1"'.($v('inv_qr') !== '' ? ' checked' : '').' style="width:auto;height:auto;vertical-align:-2px"/> พิมพ์ QR พร้อมเพย์ตามยอดรวมทั้งสิ้นในใบแจ้งหนี้</label>'
             .(function_exists('pay_cfg') && pay_cfg()['promptpay'] === '' ? $tip('<span style="color:#C0392B">ยังไม่ได้ตั้งเบอร์/เลขพร้อมเพย์ — ตั้งที่ ระบบนักเรียน › ตั้งค่าบัญชีรับชำระเงิน</span>') : ''), false],
         'ct_cust' => ['ผู้สมัคร/ผู้ซื้อบริการ (คู่สัญญา)', sb_ct_cust_sel($v('ct_cust')).$tip('เลือกเพื่อเติมข้อมูลฝ่ายที่สอง และให้คู่สัญญาเห็นสัญญา/ยอดชำระในระบบ (เข้าระบบหน้าเดียวกับนักเรียน)'), false],
-        'ct_logo' => ['ตราโรงเรียน', '<label><input type="checkbox" name="ct_logo" value="1"'.($v('ct_logo') !== '0' ? ' checked' : '').' style="width:auto;height:auto;vertical-align:-2px"/> แสดงตราโรงเรียนกึ่งกลางหัวสัญญา</label>', false],
+        'ct_logo' => ['<span id="sb_logo_l">ตราโรงเรียน</span>', '<label><input type="checkbox" name="ct_logo" value="1"'.($v('ct_logo') !== '0' ? ' checked' : '').' style="width:auto;height:auto;vertical-align:-2px"/> <span id="sb_logo_t">แสดงตราโรงเรียนกึ่งกลางหัวสัญญา</span></label>'
+            .'<div class="gray_12" style="font-size:11px;margin-top:2px" id="sb_logo_tip"></div>', false],
         'ct_a' => ['ฝ่ายที่หนึ่ง (โรงเรียน)', $ta('ct_a', 45).$tip('ชื่อและที่ตั้ง — ผู้ลงนามแทนเลือกที่ช่อง "ผู้ลงนาม" ด้านล่าง (ลายเซ็นขึ้นได้)'), false],
         'ct_la' => ['เรียกฝ่ายที่หนึ่งว่า', inp('ct_la', $v('ct_la'), 200, 'text', 'list="ct_labels"').' และฝ่ายที่สองว่า '.inp('ct_lb', $v('ct_lb'), 200, 'text', 'list="ct_labels"')
             .'<datalist id="ct_labels"><option value="ฝ่ายที่หนึ่ง"><option value="ฝ่ายที่สอง"><option value="ผู้ให้บริการ"><option value="ผู้ใช้บริการ"><option value="ผู้ให้เช่า"><option value="ผู้เช่า"><option value="ผู้ว่าจ้าง"><option value="ผู้รับจ้าง"><option value="ผู้ขาย"><option value="ผู้ซื้อ"></datalist>', false],
@@ -465,7 +466,11 @@ function sb_form(string $id, string $type): array
         .'document.getElementById("sb_qv_l").textContent=t==="invoice"?"ชื่อ/ที่อยู่ผู้ออกใบแจ้งหนี้":"ชื่อ/ที่อยู่ผู้เสนอราคา";document.getElementById("sb_qc_l").textContent=t==="invoice"?"ที่อยู่ลูกค้า / ผู้ชำระเงิน":"ที่อยู่ผู้รับข้อเสนอ";'
         .'var bs=document.getElementById("sb_body_l").parentNode.querySelector(".warningfiilsign");if(bs)bs.firstChild.nodeValue=(qi||t==="contract")?"":"*";'
         .'document.getElementById("sb_title_l").textContent=t==="contract"?"ชื่อสัญญา":"เรื่อง";document.getElementById("sb_place_l").textContent=t==="contract"?"ทำที่":"เขียนที่";'
-        .'document.querySelector("textarea[name=body]").style.height=qi?"70px":"230px";}sbType();'
+        .'document.querySelector("textarea[name=body]").style.height=qi?"70px":"230px";'
+        // ตรา: หนังสือราชการ = ตราครุฑ, คำร้อง/ใบเสนอราคา/ใบแจ้งหนี้/สัญญา = ตราโรงเรียน
+        .'var kr=["ext","memo","stamp","order","announce","cert"].indexOf(t)>=0;document.getElementById("sb_logo_l").textContent=kr?"ตราครุฑ":"ตราโรงเรียน";'
+        .'document.getElementById("sb_logo_t").textContent=kr?"พิมพ์ตราครุฑ":(t==="contract"?"แสดงตราโรงเรียนกึ่งกลางหัวสัญญา":(t==="petition"?"พิมพ์ตราโรงเรียน":"พิมพ์ตราโรงเรียนที่หัวเอกสาร"));'
+        .'document.getElementById("sb_logo_tip").textContent=(kr||t==="petition")?"ไม่ติ๊ก = เว้นที่ว่างของตราไว้ (เช่น พิมพ์ลงกระดาษที่มีตราพิมพ์อยู่แล้ว)":(t==="quote"?"แสดงเมื่อผู้เสนอราคาคือโรงเรียน":"");}sbType();'
         // ใบเสนอราคา: สลับค่าเริ่มต้นเมื่อเปลี่ยนผู้เสนอราคา + คำนวณยอด
         .'var QD='.json_encode(['school' => ['q_vendor' => sb_quote_school(), 'sign_pid' => (string) person_id_by_name($c['sign_name']), 'sign_name' => $c['sign_name'], 'sign_pos' => $c['sign_pos'], 'to' => ''],
             'vendor' => ['q_vendor' => '', 'sign_pid' => '0', 'sign_name' => '', 'sign_pos' => '', 'to' => 'ผู้อำนวยการ'.cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา')]], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP).';'
@@ -1018,7 +1023,7 @@ function sb_quote_print(array $d): string
     $c = sb_quote_calc($d);
     $lines = array_values(array_filter(array_map('trim', explode("\n", $v('q_vendor'))), 'strlen'));
     $head = '<div class="qname">'.sb_t($lines[0] ?? '').'</div>'.(count($lines) > 1 ? '<div>'.implode('<br>', array_map('sb_t', array_slice($lines, 1))).'</div>' : '');
-    $logo = $v('q_issuer') === 'school' ? '<img src="'.h(rpt_logo()).'" alt="" class="qlogo"/>' : '';
+    $logo = $v('q_issuer') === 'school' && sb_logo_on() ? '<img src="'.h(rpt_logo()).'" alt="" class="qlogo"/>' : '';
     $tr = '';
     foreach ($c['rows'] as [$no, $desc, $qty, $unit, $price, $amt]) {
         $tr .= '<tr><td class="c">'.sb_t((string) $no).'</td><td>'.sb_t($desc).'</td><td class="r">'.sb_t($qty).'</td><td class="c">'.sb_t($unit).'</td><td class="r">'.sb_money($price).'</td><td class="r">'.sb_money($amt).'</td></tr>';
@@ -1114,7 +1119,7 @@ function sb_invoice_print(array $d): string
         .'<div class="ivpt"><b>ช่องทางการชำระเงิน</b>'.($pay !== '' ? '<div>'.sb_lines($pay).'</div>' : '')
         .($qr ? '<div style="color:#C00;font-weight:bold;margin-top:4pt">โปรดตรวจสอบชื่อผู้รับเงินในแอปธนาคารให้ตรงกับ “'.sb_t(pay_payee()).'” ก่อนยืนยันการโอน</div>' : '').'</div></div>' : '';
     $sigName = $v('sign_name') !== '' ? sb_t($v('sign_name')) : '<span style="display:inline-block;width:5cm"></span>';
-    return '<div class="qhead"><img src="'.h(rpt_logo()).'" alt="" class="qlogo"/><div class="qorg">'.$head.'</div><div class="qtitle">ใบแจ้งหนี้</div></div>'
+    return '<div class="qhead">'.(sb_logo_on() ? '<img src="'.h(rpt_logo()).'" alt="" class="qlogo"/>' : '').'<div class="qorg">'.$head.'</div><div class="qtitle">ใบแจ้งหนี้</div></div>'
         .'<div class="qinfo"><div class="qto">'.sb_row('เรียน', sb_t($v('to')).(trim($v('q_cust')) !== '' ? '<br>'.sb_lines($v('q_cust')) : '')).'</div>'
         .'<div class="qno"><div>เลขที่ '.$no.'</div><div>วันที่ '.sb_date($v('date')).'</div>'.($v('inv_due') !== '' ? '<div><b>กำหนดชำระ '.sb_date($v('inv_due')).'</b></div>' : '').'</div></div>'
         .($v('title') !== '' ? sb_row('เรื่อง', sb_t($v('title')), 'margin-top:6pt') : '')
@@ -1174,9 +1179,22 @@ function sb_row(string $label, string $html, string $style = ''): string
     return '<div class="row"'.($style !== '' ? ' style="'.$style.'"' : '').'><span class="lb">'.$label.'</span><span class="tx">'.$html.'</span></div>';
 }
 
-/** ตราครุฑ (สูง $cm ซม.) */
+/** พิมพ์ตรา (ครุฑ / โลโก้โรงเรียน) ในหนังสือที่กำลังพิมพ์หรือไม่ — ตั้งจากช่อง "ตรา" ของหนังสือ (ค่าเริ่มต้น = พิมพ์) */
+function sb_logo_on(?bool $set = null): bool
+{
+    static $on = true;
+    if ($set !== null) {
+        $on = $set;
+    }
+    return $on;
+}
+
+/** ตราครุฑ (สูง $cm ซม.) — ปิดตรา = เว้นที่ว่างขนาดเดิมไว้ */
 function sb_krut(float $cm, string $style): string
 {
+    if (!sb_logo_on()) {
+        return '<div class="krut" style="height:'.$cm.'cm;width:'.round($cm * 0.9, 2).'cm;'.$style.';visibility:hidden"></div>';
+    }
     $g = sb_garuda();
     return $g !== '' ? '<img class="krut" src="'.h($g).'" alt="ตราครุฑ" style="height:'.$cm.'cm;'.$style.'"/>'
         : '<div class="krut nokrut" style="height:'.$cm.'cm;width:'.round($cm * 0.9, 2).'cm;'.$style.'">ตราครุฑ</div>';
@@ -1228,6 +1246,7 @@ function sb_doc_body(string $id, array $d): string
 {
     $type = (string) ($d['type'] ?? 'ext');
     $v = fn($k) => (string) ($d[$k] ?? '');
+    sb_logo_on(($d['ct_logo'] ?? '1') !== '0');
     $no = $v('no') !== '' ? sb_t($v('no')) : '<span style="display:inline-block;width:3cm"></span>';
     $body = '';
     switch ($type) {
@@ -1261,7 +1280,7 @@ function sb_doc_body(string $id, array $d): string
                 $appr .= '<div class="appr"><div class="b">'.sb_t($lab).'</div><div class="dl"></div><div class="dl"></div>'
                     .'<div class="asig">ลงชื่อ<span class="dl in" style="width:5.5cm"></span><br>(<span class="dl in" style="width:5.5cm"></span>)</div></div>';
             }
-            $body = '<div class="c"><img src="'.h($logo).'" alt="" style="height:2.2cm"/></div>'
+            $body = '<div class="c">'.(sb_logo_on() ? '<img src="'.h($logo).'" alt="" style="height:2.2cm"/>' : '<div style="height:2.2cm"></div>').'</div>'
                 .'<div class="c b" style="font-size:20pt;margin-top:2pt">คำร้อง</div>'
                 .'<div style="padding-left:7.5cm;margin-top:6pt">เขียนที่ '.sb_t($v('place')).'</div>'
                 .'<div style="padding-left:7.5cm">วันที่ '.sb_date($v('date'), 'full').'</div>'

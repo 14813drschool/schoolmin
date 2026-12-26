@@ -453,7 +453,7 @@ function ppd_pp1(array $s, array $o): array
     $R = 104;
     $y = 26;
     $rh = 5.6;
-    $inf = ppd_irow($L, $y, 165, [['โรงเรียน', $sc['name']]])
+    $inf = ppd_irow($L, $y, 165, [['โรงเรียน', preg_replace('/^โรงเรียน\s*/u', '', $sc['name'])]]) // ชื่อในตั้งค่ามีคำว่า "โรงเรียน" อยู่แล้ว ไม่ให้ซ้ำ
         .ppd_irow($L, $y + $rh, 165, [['สังกัด', $sc['aff']]])
         .ppd_irow($L, $y + 2 * $rh, 90, [['ตำบล/แขวง', $sc['tambon']]]).ppd_irow($R, $y + 2 * $rh, 71, [['ชื่อ', $pre.$fn]])
         .ppd_irow($L, $y + 3 * $rh, 90, [['อำเภอ/เขต', $sc['amphoe']]]).ppd_irow($R, $y + 3 * $rh, 71, [['ชื่อสกุล', $sn]])

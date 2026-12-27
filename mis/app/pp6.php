@@ -480,7 +480,7 @@ function act_task_report_pp6_Print(): void
                     $has = $g['midterm'] !== null || $g['final'] !== null;
                     $c = fn($x) => '<td align="center" valign="middle">'.$x.'</td>';
                     $tr .= '<tr><td align="center" valign="middle" style="white-space:nowrap">'.h($g['course_code']).'</td><td align="left" valign="middle" style="white-space:nowrap">'.h($g['course_name']).'</td>'
-                        .$c(h(rp_num($g['credit']))).$c($pct === null ? '100' : number_format($pct, 0)).$c('100').$c($has ? (int) $g['midterm'] + (int) $g['final'] : '')
+                        .$c(h(rp_num($g['credit']))).$c($pct === null ? '' : number_format($pct, 0)).$c('100').$c($has ? (int) $g['midterm'] + (int) $g['final'] : '')
                         .$c(h((string) ($fix['old'] ?? $g['grade']))).$c(h((string) ($fix['new'] ?? ''))).'</tr>';
                 }
             }

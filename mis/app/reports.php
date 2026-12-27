@@ -198,14 +198,22 @@ function rpt_attendance(array $courseIds): array
         return $out;
     }
     try {
+        // รายวิชาเดียวกัน (รหัสวิชา ปี ภาค เดียวกัน) ที่มีหลายรายการ เช่น นำเข้าซ้ำ: นับการเช็คชื่อรวมกัน
+        $ids = array_values(array_unique(array_map('intval', $courseIds)));
+        $same = [];
+        foreach (q('SELECT C2.`id` other, C1.`id` main FROM {course} C1 JOIN {course} C2 ON C2.`course_code`=C1.`course_code` AND C2.`year`=C1.`year` AND C2.`term`=C1.`term`'
+            .' WHERE C1.`id` IN ('.implode(',', $ids).')') as $r) {
+            $same[(int) $r['other']][] = (int) $r['main'];
+        }
         $tot = [];
-        foreach (q('SELECT `course_id`, `student_id`, `status`, COUNT(*) n FROM {attendance} WHERE `course_id` IN ('.implode(',', array_map('intval', $courseIds)).') GROUP BY `course_id`, `student_id`, `status`') as $r) {
-            $c = (int) $r['course_id'];
+        foreach (q('SELECT `course_id`, `student_id`, `status`, COUNT(*) n FROM {attendance} WHERE `course_id` IN ('.implode(',', array_keys($same) ?: $ids).') GROUP BY `course_id`, `student_id`, `status`') as $r) {
+          foreach ($same[(int) $r['course_id']] ?? [(int) $r['course_id']] as $c) {
             $s = (int) $r['student_id'];
             $tot[$c][$s][0] = ($tot[$c][$s][0] ?? 0) + (int) $r['n'];
             if (in_array($r['status'], ['present', 'late', 'activity', 'remedial'], true)) {
                 $tot[$c][$s][1] = ($tot[$c][$s][1] ?? 0) + (int) $r['n'];
             }
+          }
         }
         foreach ($tot as $c => $ss) {
             foreach ($ss as $s => $v) {
@@ -320,7 +328,7 @@ function rpt_card_page(array $s, int $y, int $t, string $mode, array $att): stri
             $pct = $att[(int) $g['course_id']][$sid] ?? null;
             $credits += is_numeric($g['grade']) ? (float) $g['credit'] : 0;
             $tr .= '<tr><td class="c">'.($i + 1).'</td><td>'.h($g['course_code']).'</td><td>'.h($g['course_name']).'</td><td class="c">'.h(COURSE_TYPES[(int) $g['ctype']] ?? '').'</td><td class="c">'.h($g['credit']).'</td>'
-                .'<td class="c">'.(int) $g['midterm'].'</td><td class="c">'.(int) $g['final'].'</td><td class="c">'.((int) $g['midterm'] + (int) $g['final']).'</td><td class="c">'.($pct === null ? '-' : number_format($pct, 0)).'</td><td class="c" style="white-space:nowrap"><b>'.h(trim((string) $g['grade']) === '' ? 'ยังไม่ครบ' : rpt_g($g['grade'])).'</b></td></tr>';
+                .'<td class="c">'.(int) $g['midterm'].'</td><td class="c">'.(int) $g['final'].'</td><td class="c">'.((int) $g['midterm'] + (int) $g['final']).'</td><td class="c">'.($pct === null ? '' : number_format($pct, 0)).'</td><td class="c" style="white-space:nowrap"><b>'.h(trim((string) $g['grade']) === '' ? 'ยังไม่ครบ' : rpt_g($g['grade'])).'</b></td></tr>';
         }
         if (count($terms) > 1) {
             $body .= '<div style="margin-top:6px"><b>ภาคเรียนที่ '.$tt.'</b></div>';
@@ -372,7 +380,7 @@ function rpt_course_page(array $c, array $att): string
         $k = rpt_g($g['grade']);
         $dist[$k] = ($dist[$k] ?? 0) + 1;
         $tr .= '<tr><td class="c">'.($i + 1).'</td><td class="c">'.h(rpt_room_name((int) $g['sroom'])).'</td><td class="c">'.h($g['sno']).'</td><td>'.h($g['code']).'</td><td>'.h($g['name']).'</td>'
-            .'<td class="c">'.($pct === null ? '-' : number_format($pct, 0)).'</td><td class="c">'.(int) $g['midterm'].'</td><td class="c">'.(int) $g['final'].'</td><td class="c">'.((int) $g['midterm'] + (int) $g['final']).'</td><td class="c"><b>'.h(rpt_g($g['grade'])).'</b></td></tr>';
+            .'<td class="c">'.($pct === null ? '' : number_format($pct, 0)).'</td><td class="c">'.(int) $g['midterm'].'</td><td class="c">'.(int) $g['final'].'</td><td class="c">'.((int) $g['midterm'] + (int) $g['final']).'</td><td class="c"><b>'.h(rpt_g($g['grade'])).'</b></td></tr>';
     }
     $order = ['4', '3.5', '3', '2.5', '2', '1.5', '1', '0', 'ร', 'มส', 'มผ', 'ผ', '-'];
     $dh = '';

@@ -967,7 +967,8 @@ function rows_task_report_pp6()
     foreach (advisor_students() as $s) {
         $cells = student_row_cells($s);
         $cells[] = h(advisor_short());
-        $cells[] = [icon_link('?module=task&option=report_pp6&func=Print&StudentId='.(int) $s['id'], 'พิมพ์ ปพ.6', 'print'), ' align="center"'];
+        // ปุ่มแบบระบบเดิม: สีส้มอมชมพู ไอคอนแว่นขยาย "พิมพ์ ปพ.6" (ชี้แล้วเป็นสีเขียว)
+        $cells[] = ['<a href="?module=task&amp;option=report_pp6&amp;func=Print&amp;StudentId='.pp6_sid_url($s).'" id="pinkgreenbtns" style="display:inline-block;white-space:nowrap;padding:3px 7px"><i class="fa fa-search" style="font-size:13px"></i> พิมพ์ ปพ.6</a>', ' align="center"'];
         $rows .= tr($cells);
     }
     return $rows;
@@ -978,7 +979,7 @@ function rows_task_info_pp6()
     $rows = '';
     foreach (advisor_students() as $s) {
         $cells = student_row_cells($s);
-        $cells[] = [icon_link('?module=task&option=info_pp6&func=Edit&StudentId='.(int) $s['id'], 'บันทึกการเจริญเติบโตและความเห็น', 'pencil'), ' align="center"'];
+        $cells[] = [icon_link('?module=task&option=info_pp6&func=Edit&StudentId='.pp6_sid_url($s), 'บันทึกการเจริญเติบโตและความเห็น', 'pencil'), ' align="center"'];
         $rows .= tr($cells);
     }
     return $rows;

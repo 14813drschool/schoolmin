@@ -23,11 +23,31 @@ const PP6_CHAR_IND = [4, 2, 1, 2, 2, 2, 3, 2];
 /* ---------------------------------------------------------------- ข้อมูล */
 
 /** นักเรียนที่พิมพ์ได้ (ผู้บริหาร/วิชาการทุกคน ครูประจำชั้นเฉพาะห้องตนเอง) */
+/** StudentId ใน URL = เลขประจำตัวนักเรียน (ตรงกับที่พิมพ์ในเอกสาร) — ลิงก์เก่าที่ใช้รหัสภายในของระบบยังเปิดได้ คืนรหัสภายใน (0 = ไม่พบ) */
+function pp6_sid_param(): int
+{
+    $v = trim((string) ($_GET['StudentId'] ?? ($_GET['StuId'] ?? '')));
+    if ($v === '') {
+        return 0;
+    }
+    $r = q1('SELECT `id` FROM {student} WHERE `student_id`=?', [$v]);
+    if ($r) {
+        return (int) $r['id'];
+    }
+    return ctype_digit($v) && q1('SELECT `id` FROM {student} WHERE `id`=?', [(int) $v]) ? (int) $v : 0;
+}
+
+/** ลิงก์ ปพ.6 ของนักเรียน: ใช้เลขประจำตัวนักเรียน (ไม่มีเลขประจำตัว = รหัสภายใน) */
+function pp6_sid_url(array $s): string
+{
+    $code = trim((string) ($s['student_id'] ?? ''));
+    return rawurlencode($code !== '' ? $code : (string) (int) $s['id']);
+}
+
 function pp6_student(): ?array
 {
-    $id = (int) ($_GET['StudentId'] ?? 0);
-    $code = trim((string) ($_GET['StuId'] ?? ''));
-    $s = q1('SELECT S.*, U.`name`, U.`sex`, U.`birthday`, U.`phone`, U.`active` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE '.($id ? 'S.`id`=?' : 'S.`student_id`=?'), [$id ?: $code]);
+    $id = pp6_sid_param();
+    $s = $id ? q1('SELECT S.*, U.`name`, U.`sex`, U.`birthday`, U.`phone`, U.`active` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`id`=?', [$id]) : null;
     if (!$s) {
         return null;
     }
@@ -289,7 +309,7 @@ function act_task_report_pp6_Print(): void
     $rn = room_short((int) $s['room']);
     $roomNo = strpos($rn, '/') !== false ? substr($rn, strrpos($rn, '/') + 1) : $rn;
     $school = cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา');
-    $base = 'index.php?module=task&option=report_pp6&func=PrintMattayomReport&StudentId='.$sid;
+    $base = 'index.php?module=task&option=report_pp6&func=PrintMattayomReport&StudentId='.pp6_sid_url($s);
     $years = pp6_years($s);
     $year = isset($years[(int) ($_GET['Year'] ?? 0)]) ? (int) $_GET['Year'] : array_key_last($years);
     $stab = max(1, min(6, (int) ($_GET['subtab'] ?? 1)));
@@ -612,7 +632,7 @@ function act_task_report_pp6_Print(): void
 
 function rows_task_info_pp6_Edit()
 {
-    $s = advisor_student((int) ($_GET['StudentId'] ?? 0)) ?? redirect('?module=task&option=info_pp6');
+    $s = advisor_student(pp6_sid_param()) ?? redirect('?module=task&option=info_pp6');
     $sid = (int) $s['id'];
     $full = q1('SELECT S.*, U.`name`, U.`phone` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`id`=?', [$sid]);
     $p = pp6_person($full);
@@ -636,7 +656,7 @@ function rows_task_info_pp6_Edit()
     foreach (PP6_COMMENT as $k => $l) {
         $rows .= zrow(['ความคิดเห็นครูประจำชั้น: '.$l.' (ภาคเรียนนี้)', '<textarea name="c['.$k.']" class="general radius" style="width:600px;height:50px">'.h((string) ($cm[$k] ?? '')).'</textarea>'], $i++);
     }
-    $body = '<form name="pp6" method="post" action="?module=task&option=info_pp6&func=Save&StudentId='.$sid.'">'
+    $body = '<form name="pp6" method="post" action="?module=task&option=info_pp6&func=Save&StudentId='.pp6_sid_url($full ?: $s).'">'
         .list_table('ข้อมูลนักเรียนใน ปพ.6 : '.name_nbsp($s['name']), ['รายการ', 'ข้อมูล'], $rows, '', btn('กลับ', '?module=task&option=info_pp6', 'back')
             .'<a href="javascript:void(0);" onclick="document.forms.pp6.submit();" id="pinkgreenbtns" style="margin-left:4px"><img src="../icon_tools/vec_add_white.png" border="0" height="16"/> บันทึก</a>').'</form>';
     return sub_page('task_info_pp6', $body);
@@ -644,7 +664,7 @@ function rows_task_info_pp6_Edit()
 
 function act_task_info_pp6_Save(): void
 {
-    $s = advisor_student((int) ($_GET['StudentId'] ?? 0));
+    $s = advisor_student(pp6_sid_param());
     if ($s) {
         $sid = (int) $s['id'];
         $cut = fn($v, $n = 150) => mb_substr(trim((string) $v), 0, $n);
@@ -680,7 +700,7 @@ function pp6_learn_pages(array $students, int $year, array $terms, string $title
     $GLOBALS['pp6_capture'] = [];
     foreach ($students as $st) {
         foreach ($terms as $t) {
-            $_GET = ['StudentId' => (int) $st['id'], 'Tab' => 6, 'Year' => $year, 'Term' => $t, 'subtab' => $t === 2 ? 4 : 1];
+            $_GET = ['StudentId' => rawurldecode(pp6_sid_url($st)), 'Tab' => 6, 'Year' => $year, 'Term' => $t, 'subtab' => $t === 2 ? 4 : 1];
             act_task_report_pp6_Print();
         }
     }

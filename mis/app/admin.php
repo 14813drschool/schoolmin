@@ -284,7 +284,7 @@ function admin_head(string $crumb1, string $crumb2, string $title, string $sub, 
 
 function head_btn(string $label, string $href, string $icon): string
 {
-    $fa = ['reload' => ['fa-refresh', '#27AE60'], 'download' => ['fa-download', '#E67E22'], 'upload' => ['fa-upload', '#27AE60'], 'x' => ['fa-arrow-circle-left', '#2980B9']][$icon] ?? null;
+    $fa = ['reload' => ['fa-refresh', '#27AE60'], 'download' => ['fa-download', '#E67E22'], 'upload' => ['fa-upload', '#27AE60'], 'x' => ['fa-arrow-circle-left', '#2980B9'], 'plus' => ['fa-plus-circle', '#444'], 'del' => ['fa-times-circle', '#C0392B'], 'help' => ['fa-question-circle', '#2EA7E0']][$icon] ?? null;
     $img = $fa ? '<i class="fa '.$fa[0].'" style="font-size:24px;color:'.$fa[1].';margin-top:4px;display:inline-block"></i>' : '<img src="../icon_tools/vec_'.$icon.'_dark.png" height="24" style="margin-top:4px"/>';
     return '<div style="float:left;margin:0px 2px"><a href="'.$href.'" title="'.h($label).'" style="display:inline-block;width:58px;height:56px;border:1px solid #ddd;border-radius:6px;background:#fafafa;text-align:center;font-size:11px;color:#555;padding-top:4px">'
         .$img.'<br>'.h($label).'</a></div>';

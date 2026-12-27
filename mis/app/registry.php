@@ -319,7 +319,7 @@ function student_query(array $f): array
             $p[] = (int) $f[$k];
         }
     }
-    $rows = q($sql.' ORDER BY S.`class`, S.`room`, S.`number`, S.`student_id`', $p);
+    $rows = q($sql.' ORDER BY LENGTH(S.`student_id`), S.`student_id`', $p); // เรียงตามเลขประจำตัวนักเรียน
     $qt = trim((string) ($f['q'] ?? ''));
     if ($qt !== '') {
         $info = stinfo_all();
@@ -359,7 +359,7 @@ function adm_student(bool $post)
         $rows .= zrow([$i + 1, h($s['student_id']), h($pre.$first), h($last), h($in['nickname'] ?? ''), status_badge((int) $s['active'] ? ($st[$id]['status'] ?? 'ศึกษาอยู่') : ($st[$id]['status'] ?? 'พ้นการศึกษา')),
             h(class_room_full((int) $s['class'], (int) $s['room'])), [h($s['number']), ' align="center"'], h($entry[$in['entry'] ?? ''] ?? ''),
             ['<input type="checkbox" name="del_ids[]" value="'.$id.'"/>', ' align="center"'],
-            [del_link(a_url('student', '&func=Delete&id='.$id)).' '.edit_link(a_url('student', '&func=Edit&id='.$id)).' <a href="'.a_url('student', '&func=View&id='.$id).'" title="ดูข้อมูล"><i class="fa fa-search" style="color:#333;font-size:15px"></i></a>', ' align="center" width="70"']], $i);
+            [del_link(a_url('student', '&func=Delete&id='.$id)).' '.edit_link(a_url('student', '&func=Edit&id='.$id)).' <a href="'.a_url('student', '&func=View&StudentId='.pp6_sid_url($s)).'" class="icontooltip" title="ดูข้อมูลนักเรียน / พิมพ์"><img src="../icon_tools/vec_scope_dark.png" height="18"/></a>', ' align="center" width="70"']], $i);
     }
     $qs = http_build_query(array_filter($f, fn($v) => $v !== ''));
     $rooms = ['' => 'ทุกห้อง'];
@@ -370,15 +370,34 @@ function adm_student(bool $post)
             }
         }
     }
-    $form = '<form method="get" style="width:983px;margin:0 auto 10px;text-align:left"><input type="hidden" name="module" value="admin"/><input type="hidden" name="option" value="student"/><span class="search">'
-        .sel('c', ['' => 'เลือกระดับชั้น'] + cats('class'), $f['c'], 'onchange="this.form.r.value=\'\';this.form.submit()"').' '.sel('r', $rooms, $f['r'], 'onchange="this.form.submit()"').' '
-        .inp('q', $f['q'], 220, 'text', 'placeholder="ค้นหานักเรียน (รหัส ชื่อ ชื่อเล่น เลขบัตร วิธีเข้าเรียน)"').' <label><input type="checkbox" name="all" value="1"'.($f['all'] === '1' ? ' checked' : '').' onchange="this.form.submit()"/> รวมนักเรียนที่พ้นสภาพ</label>'
-        .' <input type="submit" value="ค้นหา" class="general radius" style="height:25px"/></span><div style="clear:both"></div></form>';
+    // แถวค้นหาแบบระบบเดิม: ซ้าย = ระดับชั้น / ห้อง / กรองจากคอลัมน์ในตาราง, ขวา = ค้นหานักเรียน (ทั้งฐานข้อมูล)
+    $cols = [1 => 'รหัสนักเรียน', 2 => 'ชื่อ', 3 => 'นามสกุล', 4 => 'ชื่อเล่น', 5 => 'สถานภาพ', 6 => 'ปัจจุบันอยู่ชั้น', 7 => 'เลขที่', 8 => 'วิธีการเข้าเรียน'];
+    $form = '<style>.sr-box{border:1px solid #cdd9e3;background:#f8fafc;border-radius:4px;padding:5px 6px;height:28px;white-space:nowrap}.sr-box select,.sr-box input[type=text]{height:26px;border:1px solid #b9d6b4;border-left:3px solid #9cc797;border-radius:4px;color:#5a8a54;background:#fff;box-sizing:border-box;vertical-align:middle}'
+        .'.sr-box .sq{border:1px solid #bbb;color:#333}#stlist th.srt h3{cursor:pointer;background:url(../images/sort.gif) no-repeat left center;padding-left:12px}#stlist th.asc h3{background-image:url(../images/asc.gif)}#stlist th.desc h3{background-image:url(../images/desc.gif)}'
+        .'#stlist tr.srh{display:none}#stlist .tinytable tbody tr:hover td{background:#FFFFE0}</style>'
+        .'<form method="get" style="width:983px;margin:0 auto 10px;text-align:left;overflow:hidden"><input type="hidden" name="module" value="admin"/><input type="hidden" name="option" value="student"/>'
+        .'<div class="sr-box" style="float:left">'.sel('c', ['' => 'เลือกระดับชั้น'] + cats('class'), $f['c'], 'onchange="this.form.r.value=\'\';this.form.submit()" style="width:130px"').' '.sel('r', $rooms, $f['r'], 'onchange="this.form.submit()" style="width:85px"').' '
+        .'<select id="srCol" style="width:165px"><option value="0">ค้นหาจากคอลัมน์ทั้งหมด</option>'.implode('', array_map(fn($k, $l) => '<option value="'.$k.'">'.$l.'</option>', array_keys($cols), $cols)).'</select> <input type="text" id="srTxt" style="width:110px" autocomplete="off"/></div>'
+        .'<div class="sr-box" style="float:right"><label style="font-size:12px;vertical-align:middle"><input type="checkbox" name="all" value="1"'.($f['all'] === '1' ? ' checked' : '').' onchange="this.form.submit()" style="vertical-align:middle"/> รวมที่พ้นสภาพ</label> '
+        .'<input type="text" name="q" class="sq" value="'.h($f['q']).'" placeholder="ค้นหานักเรียน" title="รหัส ชื่อ ชื่อเล่น เลขบัตรประชาชน วิธีการเข้าเรียน" style="width:205px"/> <button type="submit" title="ค้นหา" style="border:0;background:none;cursor:pointer;padding:0 4px;vertical-align:middle"><i class="fa fa-search" style="font-size:19px;color:#666"></i></button></div></form>';
+    $n = min(count($list), 1500);
     $tools = head_btn('อัพเดต', a_url('csv_import').'#phones', 'reload').head_btn('นำเข้าไฟล์', a_url('csv_import').'#students', 'download').head_btn('ส่งออกไฟล์', a_url('student', '&export=1&'.$qs), 'upload')
-        .head_btn('เพิ่ม', a_url('student', '&func=Edit'), 'add').'<div style="float:left;margin:0px 2px"><a href="javascript:void(0)" onclick="return misConfirm(this,\'ลบนักเรียนที่เลือก (รวมผลการเรียน)?\',function(){document.forms.stlist.submit()})" style="display:inline-block;width:58px;height:56px;border:1px solid #ddd;border-radius:6px;background:#fafafa;text-align:center;font-size:11px;color:#555;padding-top:4px"><i class="fa fa-times-circle" style="font-size:24px;color:#E74C3C;margin-top:4px"></i><br>ลบ</a></div>';
-    return ['กำหนดทะเบียนนักเรียนปัจจุบัน', $form.'<form id="stlist" name="stlist" method="post" action="'.h(a_url('student', '&'.$qs)).'">'.list_table('รายการทะเบียนนักเรียนปัจจุบัน ประจำปีการศึกษา '.explode('/', yt())[0],
-        ['#', 'รหัสนักเรียน', 'ชื่อ', 'นามสกุล', 'ชื่อเล่น', 'สถานภาพ', 'ปัจจุบันอยู่ชั้น', 'เลขที่', 'วิธีการเข้าเรียน', ['<input type="checkbox" onclick="var c=document.querySelectorAll(\'input[name^=del_ids]\');for(var i=0;i<c.length;i++)c[i].checked=this.checked"/>', ' style="text-align:center"'], ['', ' style="width:70px"']],
-        $rows, 'ทั้งหมด '.count($list).' รายการ').'</form>', $tools];
+        .head_btn('เพิ่ม', a_url('student', '&func=Edit'), 'plus')
+        .str_replace('<a href="#"', '<a href="javascript:void(0)" onclick="if(!document.querySelector(\'input[name^=del_ids]:checked\')){AlertBox.alert(\'<br>โปรดติ๊กเลือกนักเรียนที่ต้องการลบ\',\'\');return false}return misConfirm(this,\'ลบนักเรียนที่เลือก (รวมผลการเรียน)?\',function(){document.forms.stlist.submit()})"', head_btn('ลบ', '#', 'del'))
+        .str_replace('<a href="#"', '<a href="javascript:void(0)" onclick="OpenHelp(\'help/?module=task&amp;option=school_attendance_report\')"', head_btn('ช่วยเหลือ', '#', 'help'));
+    $tools = '<div style="float:right">'.$tools.'</div>';
+    $js = '<script>(function(){var T=document.querySelector("#stlist .tinytable");if(!T)return;var B=T.tBodies[0],H=T.tHead.rows[0].cells,R=[].slice.call(B.rows).filter(function(r){return r.cells.length>5}),TOT='.count($list).',col=document.getElementById("srCol"),txt=document.getElementById("srTxt"),ds=-1,dir=1;'
+        .'function t(r,i){return r.cells[i].textContent.trim()}'
+        .'function paint(){var n=0;R.forEach(function(r){if(r.classList.contains("srh"))return;r.className=n%2?"oddrow":"evenrow";r.cells[0].textContent=++n});document.getElementById("srCnt").textContent=n?"แสดงรายการที่ 1-"+n+" จากทั้งหมด "+TOT+" รายการ":"ไม่พบรายการ จากทั้งหมด "+TOT+" รายการ"}'
+        // แถวที่ถูกกรองออกต้องไม่ถูกติ๊กค้างไว้ (กันลบคนที่มองไม่เห็น)
+        .'function filt(){var k=txt.value.trim().toLowerCase(),c=+col.value;R.forEach(function(r){var s="";if(c)s=t(r,c);else for(var i=1;i<9;i++)s+=" "+t(r,i);var hide=k!==""&&s.toLowerCase().indexOf(k)<0;r.classList.toggle("srh",hide);if(hide)r.querySelector("input[name^=del_ids]").checked=false});paint()}'
+        .'txt.addEventListener("input",filt);col.addEventListener("change",filt);txt.addEventListener("keydown",function(e){if(e.key==="Enter")e.preventDefault()});'
+        .'for(var i=1;i<9;i++)(function(i){H[i].classList.add("srt");H[i].addEventListener("click",function(){dir=ds===i?-dir:1;ds=i;for(var j=1;j<9;j++)H[j].classList.remove("asc","desc");H[i].classList.add(dir>0?"asc":"desc");'
+        .'R.sort(function(a,b){return dir*t(a,i).localeCompare(t(b,i),"th",{numeric:true})});R.forEach(function(r){B.appendChild(r)});paint()})})(i);H[1].classList.add("asc");ds=1;'
+        .'document.getElementById("srAll").addEventListener("click",function(){var v=this.checked;R.forEach(function(r){r.querySelector("input[name^=del_ids]").checked=v&&!r.classList.contains("srh")})})})();</script>';
+    return ['กำหนดทะเบียนนักเรียนปัจจุบัน', $form.'<form id="stlist" name="stlist" method="post" data-noguard action="'.h(a_url('student', '&'.$qs)).'">'.list_table('รายการทะเบียนนักเรียนปัจจุบัน ประจำปีการศึกษา '.explode('/', yt())[0],
+        array_merge(['#'], array_values($cols), [['<input type="checkbox" id="srAll" title="เลือกทั้งหมดที่แสดงอยู่"/>', ' style="text-align:center"'], ['', ' style="width:70px"']]),
+        $rows, '<span id="srCnt">'.($n ? 'แสดงรายการที่ 1-'.$n.' จากทั้งหมด '.count($list).' รายการ' : 'ไม่มีรายการ').'</span>').'</form>'.$js, $tools];
 }
 
 function class_room_full(int $cid, int $rid): string
@@ -563,29 +582,125 @@ function adm_student_Save(bool $post)
     admin_done(preg_replace('/[^a-z_]/', '', (string) ($_GET['back'] ?? 'student')) ?: 'student');
 }
 
-/** ดูข้อมูลนักเรียน */
+/** ข้อมูลทั้งหมดของนักเรียน จัดเป็นหมวด [หมวด => [[รายการ, ค่า], ...]] ใช้ทั้งหน้าดูข้อมูลและใบทะเบียนที่พิมพ์ */
+function student_sheet(array $s): array
+{
+    $id = (int) $s['id'];
+    $in = stinfo($id);
+    $p = json_decode((string) md_get('pp6p', $id), true) ?: [];
+    $sd = student_status()[$id] ?? [];
+    $entry = md_options('entry_type', 'name');
+    $gpa = gpax_current(student_grades($id), $s['class']);
+    $po = personnel_options();
+    $adv = implode(', ', array_filter(array_map(fn($x) => $po[$x] ?? '', room_advisors()[(int) $s['room']] ?? [])));
+    $date = fn($d) => !empty($d) && $d !== '0000-00-00' ? th_date((string) $d, ' ') : '';
+    $tel = fn(...$x) => implode(' / ', array_filter(array_map(fn($v) => trim((string) $v), $x), fn($v) => $v !== ''));
+    $v = fn($k) => trim((string) ($p[$k] ?? ''));
+    $o = [
+        'ข้อมูลส่วนตัว' => [
+            ['รหัสนักเรียน', $s['student_id']], ['เลขประจำตัวประชาชน', pp6_idcard((string) $s['id_card'])], ['ชื่อ-นามสกุล', $s['name']], ['ชื่อเล่น', $in['nickname'] ?? ''],
+            ['เพศ', ['m' => 'ชาย', 'f' => 'หญิง'][$s['sex'] ?? ''] ?? ''], ['วันเกิด', $date($s['birthday'])], ['กลุ่มเลือด', $v('blood')], ['เชื้อชาติ', $v('race')], ['สัญชาติ', $v('nation')], ['ศาสนา', $v('religion')],
+            ['เบอร์โทรศัพท์นักเรียน', $s['phone'] ?? ''], ['รหัสบาร์โค้ด', $in['barcode'] ?? ''],
+        ],
+        'ข้อมูลการเรียน' => [
+            ['ปัจจุบันอยู่ชั้น', class_room_full((int) $s['class'], (int) $s['room'])], ['เลขที่', $s['number']], ['ครูที่ปรึกษา', $adv], ['ผลการเรียนเฉลี่ยสะสม', $gpa === null ? '' : number_format($gpa, 2)],
+            ['สถานภาพ', $sd['status'] ?? ((int) $s['active'] ? 'ศึกษาอยู่' : 'พ้นการศึกษา')], ['วันที่ออกจากโรงเรียน', $date($sd['date'] ?? '')], ['ปีการศึกษาที่เข้าเรียน', $in['entry_year'] ?? ''], ['วิธีการเข้าเรียน', $entry[$in['entry'] ?? ''] ?? ''],
+            ['วันเข้าเรียน', $v('entry_date')], ['ชั้นสุดท้าย (โรงเรียนเดิม)', $v('prev_class')], ['โรงเรียนเดิม', $v('prev_school')], ['จังหวัด (โรงเรียนเดิม)', $v('prev_province')],
+        ],
+        'บิดา มารดา และผู้ปกครอง' => [
+            ['บิดา', $v('father')], ['มารดา', $v('mother')], ['อาชีพบิดา', $v('father_job')], ['อาชีพมารดา', $v('mother_job')], ['สถานภาพบิดา', $v('father_st')], ['สถานภาพมารดา', $v('mother_st')],
+            ['โทรศัพท์บิดา', $tel($in['father_mobile'] ?? '', $in['father_home'] ?? '')], ['โทรศัพท์มารดา', $tel($in['mother_mobile'] ?? '', $in['mother_home'] ?? '')],
+            ['ผู้ปกครอง', $v('guardian') ?: $s['parent']], ['เกี่ยวข้องเป็น', $v('guardian_rel')], ['อาชีพผู้ปกครอง', $v('guardian_job')], ['โทรศัพท์ผู้ปกครอง', $tel($s['parent_phone'], $in['guardian_home'] ?? '')],
+        ],
+        'ที่อยู่' => [
+            ['ที่อยู่ (ทะเบียน)', $s['address']], ['บ้านเลขที่ / หมู่ที่', $tel($v('house'), $v('moo'))], ['ตำบล/แขวง', $v('tambon')], ['อำเภอ/เขต', $v('amphoe')], ['จังหวัด', $v('province')], ['รหัสไปรษณีย์', $v('zip')],
+        ],
+    ];
+    $h = [];
+    foreach (student_room_history($id) as $y => $x) {
+        if ((int) ($x['room'] ?? 0)) {
+            $h[] = ['ปีการศึกษา '.$y, class_room_full((int) ($x['class'] ?? 0) ?: room_class((int) $x['room']), (int) $x['room']).((string) ($x['number'] ?? '') !== '' ? ' เลขที่ '.$x['number'] : '')];
+        }
+    }
+    if ($h) {
+        $o['ประวัติห้องเรียน'] = $h;
+    }
+    return $o;
+}
+
+/** หมวดข้อมูลเป็นตาราง 2 คู่ต่อแถว */
+function student_sheet_rows(array $items): string
+{
+    $o = '';
+    foreach (array_chunk($items, 2) as $two) {
+        $o .= '<tr>';
+        foreach ([0, 1] as $k) {
+            $val = trim((string) ($two[$k][1] ?? ''));
+            $o .= isset($two[$k]) ? '<th>'.h($two[$k][0]).'</th><td>'.($val === '' ? '-' : h($val)).'</td>' : '<th></th><td></td>';
+        }
+        $o .= '</tr>';
+    }
+    return $o;
+}
+
+/** ดูข้อมูลนักเรียน (ปุ่มแว่นขยาย): อ่านอย่างเดียว + พิมพ์ทะเบียน + พิมพ์ ปพ.1-7 */
 function adm_student_View(bool $post)
 {
-    $id = (int) ($_GET['id'] ?? 0);
-    $s = student_head($id);
+    $id = pp6_sid_param() ?: (int) ($_GET['id'] ?? 0);
+    $s = $id ? q1('SELECT S.*, U.`name`, U.`birthday`, U.`sex`, U.`phone`, U.`active` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`id`=?', [$id]) : null;
     if (!$s) {
         redirect(a_url('student'));
     }
-    $in = stinfo($id);
-    $st = student_status()[$id]['status'] ?? 'ศึกษาอยู่';
-    $entry = md_options('entry_type', 'name');
-    $rows = '';
-    $i = 0;
-    foreach (['รหัสนักเรียน' => $s['student_id'], 'ชื่อ-นามสกุล' => $s['name'], 'ชื่อเล่น' => $in['nickname'] ?? '', 'เลขประจำตัวประชาชน' => $s['id_card'], 'วันเกิด' => !empty($s['birthday']) && $s['birthday'] !== '0000-00-00' ? th_date($s['birthday'], ' ') : '',
-        'ชั้น' => class_room_short($s['class'], $s['room']).' เลขที่ '.$s['number'], 'สถานภาพ' => $st, 'วิธีการเข้าเรียน' => $entry[$in['entry'] ?? ''] ?? '', 'ปีที่เข้าเรียน' => $in['entry_year'] ?? '',
-        'ผู้ปกครอง' => $s['parent'].' โทร '.$s['parent_phone'].(!empty($in['guardian_home']) ? ' / '.$in['guardian_home'] : ''), 'บิดา' => trim(($in['father_mobile'] ?? '').' '.($in['father_home'] ?? '')),
-        'มารดา' => trim(($in['mother_mobile'] ?? '').' '.($in['mother_home'] ?? '')), 'ที่อยู่' => $s['address']] as $k => $v) {
-        $rows .= zrow([h($k), h((string) $v)], $i++);
+    $sheet = student_sheet($s);
+    $self = a_url('student', '&func=View&StudentId='.pp6_sid_url($s));
+    if (isset($_GET['print'])) {
+        $b = '<style>.sg th,.sg td{font-size:13px;line-height:1.15;padding:2px 5px}.sg th{width:22%;text-align:left;background:#f3f3f3;font-weight:normal;white-space:nowrap}.sg td{width:28%;font-weight:bold}.sg{margin-bottom:4px;table-layout:fixed}.sh{font-size:15px;font-weight:bold;margin:4px 0 1px}</style><div class="page"><div style="position:relative;min-height:112px">'
+            .rpt_head('ทะเบียนนักเรียน', 'รหัสนักเรียน '.$s['student_id'].' '.$s['name'].' ชั้น'.class_room_full((int) $s['class'], (int) $s['room']))
+            .'<img src="'.h(avatar_url($id)).'" alt="" style="position:absolute;right:0;top:0;width:88px;height:106px;object-fit:cover;border:1px solid #000"/></div>';
+        foreach ($sheet as $title => $items) {
+            $b .= '<div class="sh">'.h($title).'</div><table class="sg">'.student_sheet_rows($items).'</table>';
+        }
+        rpt_print('ทะเบียนนักเรียน '.$s['student_id'].' '.$s['name'], $b.rpt_signs([['นายทะเบียน', (string) rpt_signer('นายทะเบียน')], ['ผู้อำนวยการโรงเรียน', (string) rpt_signer('ผู้อำนวยการ')]])
+            .'<div class="small r" style="margin-top:8px">พิมพ์เมื่อ '.th_date('', ' ').'</div></div>');
     }
-    $gpa = gpax_current(student_grades($id), $s['class']);
-    $rows .= zrow(['ผลการเรียนเฉลี่ยสะสม', $gpa === null ? '-' : number_format($gpa, 2).' (<a href="'.a_url('grade_person', '&student='.$id).'">ดูผลการเรียน</a>)'], $i);
-    return ['ข้อมูลนักเรียน', '<div style="width:983px;margin:0 auto 10px;text-align:left"><img src="'.h(avatar_url($id)).'" style="width:110px;height:130px;object-fit:cover;border:1px solid #ccc;border-radius:4px"/></div>'
-        .list_table(h($s['name']), ['รายการ', 'ข้อมูล'], $rows, '', btn('แก้ไข', a_url('student', '&func=Edit&id='.$id), 'edit').' '.print_btn())];
+    $css = '<style>.sv{box-sizing:border-box;width:983px;margin:0 auto 12px;text-align:left}.sv-top{display:flex;gap:18px;border:1px solid #cdd9e3;border-radius:6px;background:#fff;padding:14px}.sv-top img.ph{width:110px;height:132px;object-fit:cover;border:1px solid #ccc;border-radius:4px;flex:none}'
+        .'.sv-n{font:normal 30px/1.2 thaisansbold;color:#0F5A9C}.sv-m{font-size:14px;color:#444;line-height:1.8}.sv-h{font:normal 22px/1.3 thaisansbold;color:#0F5A9C;margin:12px 0 4px}'
+        .'.sv-t{width:100%;border-collapse:collapse;background:#fff;table-layout:fixed}.sv-t th,.sv-t td{border:1px solid #d6e4ee;padding:7px 10px;font-size:14px;text-align:left;vertical-align:top;word-break:break-word}.sv-t th{width:18%;background:#F1F8FD;font-weight:normal;color:#456}.sv-t td{width:32%;color:#000}'
+        .'.sv-p{border:1px solid #d6e4ee;border-radius:6px;background:#fbfdff;padding:10px 12px}.sv-p table{width:100%;border-collapse:collapse}.sv-p td{padding:5px 6px;border-bottom:1px solid #e6eef4;font-size:14px}.sv-p tr:last-child td{border-bottom:0}'
+        .'.sv-b{display:inline-block;background:#F79C86;border:1px solid #F59278;border-radius:5px;color:#fff!important;padding:4px 10px;font-size:13px;text-decoration:none!important;margin:1px 4px 1px 0;cursor:pointer;white-space:nowrap}.sv-b:hover{background:#43C594;border-color:#45A0A0}</style>';
+    $btnP = fn($href, $label) => '<a class="sv-b" target="_blank" href="'.h($href).'"><i class="fa fa-print"></i> '.$label.'</a>';
+    $st = $sheet['ข้อมูลการเรียน'][4][1];
+    $top = '<div class="sv sv-top"><img class="ph" src="'.h(avatar_url($id)).'" alt=""/><div style="flex:1"><div class="sv-n">'.h($s['name']).'</div><div class="sv-m">รหัสนักเรียน <b>'.h((string) $s['student_id']).'</b> &nbsp; ชั้น <b>'.h(class_room_full((int) $s['class'], (int) $s['room'])).'</b> &nbsp; เลขที่ <b>'.h((string) $s['number'])
+        .'</b><br>สถานภาพ '.status_badge((string) $st).'</div><div style="margin-top:10px">'.$btnP($self.'&print=1', 'พิมพ์ทะเบียนนักเรียน').'</div></div></div>';
+    // พิมพ์ ปพ.1-7
+    $mods = user_modules();
+    if (in_array('academic', $mods, true)) {
+        $pp = fn($o, $x = '') => a_url($o, '&print=1&by=student&student='.$id.$x);
+        $opt = fn($o) => ' <a href="'.h(a_url($o, '&student='.$id)).'" class="gray_12">ตั้งค่าก่อนพิมพ์</a>';
+        $c5 = '';
+        foreach (q('SELECT C.`id`, C.`course_code`, C.`course_name`, C.`year`, C.`term`, G.`room` FROM {grade} G JOIN {course} C ON C.`id`=G.`course_id` WHERE G.`student_id`=? AND C.`type`<>9 ORDER BY C.`year` DESC, C.`term` DESC, C.`type`, C.`course_code`', [$id]) as $c) {
+            $c5 .= '<option value="?module=task&amp;option=report_pp5&amp;func=Print&amp;SubjectNum='.(int) $c['id'].'&amp;RoomNum='.(int) $c['room'].'">'.h($c['term'].'/'.$c['year'].' '.$c['course_code'].' '.$c['course_name']).'</option>';
+        }
+        $r = fn($l, $b) => '<tr><td style="width:300px">'.$l.'</td><td>'.$b.'</td></tr>';
+        $top .= '<div class="sv"><div class="sv-h">พิมพ์เอกสาร ปพ.1-7</div><div class="sv-p"><table>'
+            .$r('ปพ.1 ระเบียนแสดงผลการเรียน', $btnP($pp('pp1', '&ver=real'), 'ฉบับจริง').$btnP($pp('pp1', '&ver=copy&photo=1'), 'สำเนา (มีรูป)').$btnP($pp('pp1', '&ver=copy&photo=0'), 'สำเนา (ไม่มีรูป)').$opt('pp1'))
+            .$r('ปพ.2 ประกาศนียบัตร', $btnP($pp('pp2'), 'พิมพ์ ปพ.2').$opt('pp2'))
+            .$r('ปพ.3 แบบรายงานผู้สำเร็จการศึกษา', $btnP($pp('pp3'), 'พิมพ์ ปพ.3').$opt('pp3'))
+            .$r('ปพ.4 ผลการประเมินคุณลักษณะฯ', $btnP($pp('pp4'), 'พิมพ์ ปพ.4').$opt('pp4'))
+            .$r('ปพ.5 แบบบันทึกผลฯ (ทั้งห้องของรายวิชา)', $c5 === '' ? '<span class="gray_12">ยังไม่มีรายวิชาที่ลงทะเบียน</span>' : '<select id="sv5" style="height:27px;max-width:400px">'.$c5.'</select> <a class="sv-b" href="javascript:void(0)" onclick="window.open(document.getElementById(\'sv5\').value,\'_blank\')"><i class="fa fa-print"></i> พิมพ์ ปพ.5</a>')
+            .$r('ปพ.6 สมุดรายงานผลการพัฒนาฯ', $btnP('?module=task&option=report_pp6&func=Print&StudentId='.pp6_sid_url($s), 'พิมพ์ ปพ.6'))
+            .$r('ปพ.7 ใบรับรองผลการเรียน', $btnP($pp('pp7'), 'ตราโรงเรียน').$btnP($pp('pp7', '&mark=garuda'), 'ตราครุฑ').$opt('pp7'))
+            .'</table></div></div>';
+    } else {
+        $top .= '<div class="sv gray_12">การพิมพ์ ปพ.1-7 ใช้ได้เฉพาะผู้มีสิทธิ์โมดูลบริหารงานวิชาการ</div>';
+    }
+    $body = '';
+    foreach ($sheet as $title => $items) {
+        $body .= '<div class="sv-h">'.h($title).'</div><table class="sv-t">'.student_sheet_rows($items).'</table>';
+    }
+    $tools = head_btn('กลับ', a_url('student'), 'x').str_replace('<a ', '<a target="_blank" ', head_btn('พิมพ์ทะเบียน', $self.'&print=1', 'print'));
+    $tools = '<div style="float:right">'.$tools.'</div>';
+    return ['ข้อมูลนักเรียน (ดูอย่างเดียว)', $css.$top.'<div class="sv">'.$body.'</div>', $tools];
 }
 
 /* ================================================================ สถานภาพ / ยังไม่กำหนดห้อง / จบ / ออกกลางคัน */

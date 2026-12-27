@@ -1,4 +1,6 @@
 function OpenHelp(hurl){
+	// คู่มือการใช้งานอยู่ที่ระบบเดิม
+	if(hurl.indexOf('help/')===0) hurl='https://daroonrajwittaya.ac.th/schoolmin/edumain/'+hurl;
 	var width = screen.width-20;
 	var height = screen.height-110;
 	var left = 0;

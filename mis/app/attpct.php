@@ -145,8 +145,8 @@ function adm_att_pct(bool $post)
         }
         $body .= '</tr>';
     }
-    $css = '<style>.ap-w{width:983px;margin:0 auto;overflow-x:auto;text-align:left}.ap-t{border-collapse:collapse;background:#fff;font-size:12px}.ap-t th,.ap-t td{border:1px solid #bbb;padding:2px 3px}.ap-t th{background:#e8f1f8;font-weight:normal}'
-        .'.ap-t td.c{text-align:center}.ap-c{min-width:50px}.ap-n{font-size:10px;color:#555;max-width:70px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ap{width:44px;height:22px;text-align:center;font-size:13px;border:1px solid #ccc;border-radius:3px}'
+    $css = '<style>.ap-w{width:max-content;max-width:calc(100vw - 40px);position:relative;left:50%;transform:translateX(-50%);overflow-x:auto;text-align:left}.ap-t{border-collapse:collapse;background:#fff;font-size:12px}.ap-t th,.ap-t td{border:1px solid #bbb;padding:2px 3px}.ap-t th{background:#e8f1f8;font-weight:normal}'
+        .'.ap-t td.c{text-align:center}.ap-c{min-width:44px}.ap-n{font-size:10px;color:#555;max-width:52px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ap{width:40px;height:22px;text-align:center;font-size:13px;border:1px solid #ccc;border-radius:3px}'
         .'.ap::placeholder{color:#aaa}.ap.bad{border-color:#e74c3c;background:#fdecea}.ap.chg{background:#FFF7C2}.ap-b{width:983px;margin:0 auto 8px;text-align:left}.ap-b button{height:28px;padding:0 12px;cursor:pointer;margin-right:6px}</style>';
     $btns = '<div class="ap-b"><button type="button" class="general radius" onclick="apFill(0)">ใส่ 100 ทุกช่องที่ยังไม่มีข้อมูล</button>'
         .'<button type="button" class="general radius" onclick="apFill(1)">ใส่ 100 ทั้งห้อง (ทับร้อยละจากการเช็คชื่อด้วย)</button><span class="gray_12" id="apMsg">กดแล้วตรวจดูก่อน จากนั้นกด "บันทึกเวลาเรียน"</span></div>';
@@ -157,6 +157,6 @@ function adm_att_pct(bool $post)
         .'window.apSave=function(){var b=A.filter(function(e){return !ok(e.value.trim())});if(b.length){AlertBox.alert("<br>กรุณากรอกร้อยละ 0-100 เท่านั้น","");b[0].focus();return}'
         .'var d={};A.forEach(function(e){var v=e.value.trim();if(v!==e.defaultValue)d[e.getAttribute("data-k")]=v});var f=document.forms.apf;f.d.value=JSON.stringify(d);f.submit()}})();</script>';
     $title = '<p style="width:983px;margin:0 auto 6px;text-align:left;font-size:15px"><b>เวลาเรียน (ร้อยละ) ห้อง '.h($rooms[$room]).' ภาคเรียนที่ '.$t.' ปีการศึกษา '.$y.'</b> — '.count($studs).' คน, '.count($cols).' รายวิชา</p>';
-    return $css.$f.$note.$msg.$title.$btns.'<form name="apf" method="post" action="'.h($base).'" onsubmit="apSave();return false"><input type="hidden" name="d" value=""/><div class="ap-w"><table class="ap-t">'.$head.'</tr>'.$body.'</table></div>'
+    return $css.$f.$note.$msg.$title.$btns.'<form name="apf" method="post" action="'.h($base).'" onsubmit="apSave();return false"><input type="hidden" name="d" value=""/><div style="width:983px;margin:0 auto"><div class="ap-w"><table class="ap-t">'.$head.'</tr>'.$body.'</table></div></div>'
         .'<div style="width:983px;margin:10px auto;text-align:center"><button type="button" class="general radius" onclick="apSave()" style="height:32px;font-size:15px;padding:0 24px;cursor:pointer">บันทึกเวลาเรียน</button></div></form>'.$js;
 }

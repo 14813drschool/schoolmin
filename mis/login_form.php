@@ -32,7 +32,7 @@ header_remove('Content-Security-Policy');
       </tr>
       <tr>
         <td background="images/login_id.png" style="background-repeat:no-repeat">&nbsp;</td>
-        <td><input name="teacher_id" type="text" class="general radius" id="teacher_id" style="width:120px;height:20px">        </td>
+        <td><input name="teacher_id" type="text" class="general radius" id="teacher_id" style="width:120px;height:20px" enterkeyhint="next" onkeydown="loginEnter(event,this)">        </td>
         <td rowspan="3" valign="top"><p style="margin:0px"></p></td>
         <td rowspan="3" align="left" valign="top"><input type="image" name="login_button" src="images/login_button.png" height="45" border="0" id="login_button" style="border:none;outline:none" tabindex="-1"></td>
         <td rowspan="3" valign="top"></td>
@@ -46,7 +46,7 @@ header_remove('Content-Security-Policy');
       <tr>
         <td background="images/login_pass.png" style="background-repeat:no-repeat">&nbsp;</td>
         <td>
-        <input name="teacher_pass" type="password" class="general radius" id="teacher_pass" style="width:120px;height:20px" autocomplete="new-password">
+        <input name="teacher_pass" type="password" class="general radius" id="teacher_pass" style="width:120px;height:20px" autocomplete="new-password" enterkeyhint="go" onkeydown="loginEnter(event,this)">
         </td>
         <td><img src="images/spacer.gif" width="1" height="21" border="0" alt="" /></td>
       </tr>
@@ -64,6 +64,17 @@ header_remove('Content-Security-Policy');
       </tr>
     </table>
     </form>
+<script type="text/javascript">
+/* กด Enter แทนปุ่ม Login: ช่องชื่อผู้ใช้ -> ไปช่องรหัสผ่าน (ถ้ายังว่าง) / ช่องรหัสผ่าน -> เข้าสู่ระบบ */
+function loginEnter(e, el) {
+  if (e.key !== 'Enter' && e.keyCode !== 13) return;
+  e.preventDefault();
+  var id = document.getElementById('teacher_id'), pw = document.getElementById('teacher_pass');
+  if (id.value.trim() === '') { id.focus(); return; }
+  if (pw.value === '') { pw.focus(); return; }
+  el.form.submit();
+}
+</script>
   </td>
 </tr>
 </table>

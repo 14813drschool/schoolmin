@@ -45,6 +45,10 @@ function run_page(): void
     if (md_get('migr', 'act_refill_1') === null) {
         md_set('migr', 'act_refill_1', '', '', (string) act_refill());
     }
+    // ครั้งเดียว: คาบที่กำหนดว่าสอนแล้วแต่ไม่ได้กดบันทึกเวลาเรียน ให้เป็น "มาเรียน" ตามที่หน้าเช็คชื่อแสดง (ปพ.6 / รายงานจึงขึ้นครบ)
+    if (md_get('migr', 'att_fill_1') === null) {
+        md_set('migr', 'att_fill_1', '', '', (string) att_fill_all());
+    }
     // นักเรียนใช้ได้เฉพาะระบบสารสนเทศสำหรับนักเรียน
     if (is_student()) {
         redirect('/student/');

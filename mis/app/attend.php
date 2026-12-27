@@ -99,6 +99,8 @@ function rows_task_time_attendance_byroom_Attendance()
         "/\\?module=task&option=time_attendance_byroom&RoomNum=\\d+&SubjectId=[^']*'/u" => '?module=task&option=time_attendance_byroom\'',
         "/ReportPortrait\\('print_portrait\\.php[^']*'\\);/" => "location.href='?module=task&option=report_attendance';",
         '/var act = "[^"]*";/' => 'var act = "'.str_replace('func=Attendance', 'func=SaveSubjectAttendTime', $base).'&RoomNum='.$room.'&Page='.$page.'";',
+        '/document\.forms\.list\.submit\(\);/' => 'var J={},A=document.querySelectorAll("input[name^=\'att[\']");for(var i=0;i<A.length;i++){var m=/^att\[([^\]]+)\]\[(\d+)\]\[(\d+)\]/.exec(A[i].name);if(m){((J[m[1]]=J[m[1]]||{})[m[2]]=J[m[1]][m[2]]||{})[m[3]]=A[i].value;A[i].disabled=true}}'
+            .'var H=document.createElement("input");H.type="hidden";H.name="attj";H.value=JSON.stringify(J);document.forms.list.appendChild(H);document.forms.list.submit();',
         "/confirm_single\\('[^']*'/" => "confirm_single('".$base."&RoomNum=".$room."'",
     ];
     $tpl = preg_replace(array_keys($rep), array_values($rep), $tpl);
@@ -204,6 +206,55 @@ function rows_task_time_attendance_byroom_Attendance()
     return ['__CONTENT__' => $tpl];
 }
 
+/**
+ * คาบที่กำหนดว่าสอนแล้วแต่ยังไม่มีการเช็คชื่อ: บันทึก "ม" (มาเรียน) ให้ทุกคนในห้อง ตรงกับที่หน้าเช็คชื่อแสดงไว้
+ * ไม่แตะคาบที่มีการเช็คชื่อแล้ว — คืนจำนวนแถวที่เพิ่ม
+ */
+function att_fill(int $cid, int $room, ?string $onlyDate = null): int
+{
+    $need = [];
+    foreach (att_hours($cid, $room) as $dt => $h) {
+        if (!empty($h['t']) && ($onlyDate === null || $dt === $onlyDate) && $dt <= date('Y-m-d')) {
+            foreach ($h['p'] as $p) {
+                $need[$dt.'#'.(int) $p] = [$dt, (int) $p];
+            }
+        }
+    }
+    if (!$need) {
+        return 0;
+    }
+    foreach (q('SELECT DISTINCT `date`, `period` FROM {attendance} WHERE `course_id`=? AND `room`=?', [$cid, $room]) as $r) {
+        unset($need[$r['date'].'#'.(int) $r['period']]);
+    }
+    $sids = $need ? array_map(fn($g) => (int) $g['student_id'], q('SELECT DISTINCT `student_id` FROM {grade} WHERE `course_id`=? AND `room`=?', [$cid, $room])) : [];
+    $rows = [];
+    foreach ($need as [$dt, $p]) {
+        foreach ($sids as $sid) {
+            $rows[] = [$dt, $p, $sid];
+        }
+    }
+    $by = (int) (me()['id'] ?? 0);
+    foreach (array_chunk($rows, 500) as $ch) {
+        $v = [];
+        foreach ($ch as [$dt, $p, $sid]) {
+            array_push($v, $cid, $room, $dt, $p, $sid, $by);
+        }
+        q('INSERT IGNORE INTO {attendance} (`course_id`,`room`,`date`,`period`,`student_id`,`status`,`teacher_id`,`updated_at`) VALUES '.implode(',', array_fill(0, count($ch), "(?,?,?,?,?,'present',?,NOW())")), $v);
+    }
+    return count($rows);
+}
+
+/** เติมย้อนหลังทุกรายวิชา (ครั้งเดียวหลังอัปเดต) */
+function att_fill_all(): int
+{
+    att_ensure();
+    $n = 0;
+    foreach (q('SELECT DISTINCT `r1`, `r2` FROM {mis_data} WHERE `kind`=\'att_hour\'') as $r) {
+        $n += att_fill((int) $r['r1'], (int) $r['r2']);
+    }
+    return $n;
+}
+
 function act_task_time_attendance_byroom_SaveSubjectAttendTime(): void
 {
     $c = att_course();
@@ -218,7 +269,9 @@ function act_task_time_attendance_byroom_SaveSubjectAttendTime(): void
     foreach (\Attendance\Sheet\Model::students($cid, $room) as $s) {
         $rooms[(int) $s['id']] = (int) $s['room'];
     }
-    foreach ((array) ($_POST['att'] ?? []) as $dt => $byP) {
+    // หน้าเช็คชื่อส่งเป็น JSON ช่องเดียว (PHP รับได้ไม่เกิน 1,000 ช่องต่อครั้ง ห้องใหญ่/หลายคาบเคยบันทึกไม่ครบ)
+    $att = isset($_POST['attj']) ? (json_decode((string) $_POST['attj'], true) ?: []) : (array) ($_POST['att'] ?? []);
+    foreach ($att as $dt => $byP) {
         $dt = (string) $dt;
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dt) || empty($hours[$dt]['t']) || $dt > date('Y-m-d')) {
             continue;
@@ -301,6 +354,7 @@ function act_task_time_attendance_byroom_SaveSubjectAttendHour(): void
             if ($ps) {
                 md_set('att_hour', $cid, $room, $dt, json_encode(['t' => 1, 'p' => $ps]));
                 q('DELETE FROM {attendance} WHERE `course_id`=? AND `room`=? AND `date`=? AND `period` NOT IN ('.implode(',', $ps).')', [$cid, $room, $dt]);
+                att_fill($cid, $room, $dt); // ค่าเริ่มต้น = มาเรียนทุกคน แล้วครูแก้เฉพาะคนที่ขาด/ลา
             }
         } elseif ((string) ($_POST['Teach'] ?? '') === '0') {
             md_set('att_hour', $cid, $room, $dt, json_encode(['t' => 0]));

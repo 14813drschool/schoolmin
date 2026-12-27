@@ -942,12 +942,13 @@ function act_task_report_pp5_Print(): void
     $rows = q('SELECT G.*, S.`student_id` code, U.`name`, (SELECT COUNT(*) FROM {attendance} A WHERE A.`course_id`=G.`course_id` AND A.`student_id`=G.`student_id`) total,'
         .' (SELECT COUNT(*) FROM {attendance} A WHERE A.`course_id`=G.`course_id` AND A.`student_id`=G.`student_id` AND A.`status` IN ('.$present.')) present'
         .' FROM {grade} G JOIN {student} S ON S.`id`=G.`student_id` JOIN {user} U ON U.`id`=G.`student_id` WHERE G.`course_id`=? AND G.`room`=? ORDER BY G.`number`, S.`student_id`', [(int) $c['id'], $room]);
+    $man = att_manual([(int) $c['id']])[(int) $c['id']] ?? []; // เวลาเรียนที่กรอกย้อนหลัง
     [$y, $t] = term();
     $h = '<h1>แบบบันทึกผลการพัฒนาคุณภาพผู้เรียน (ปพ.5)</h1><h2>'.h(cfg('web_title', 'โรงเรียนดรุณราษฎร์วิทยา')).'</h2>'
         .'<p>รายวิชา '.h($c['course_code'].' '.$c['course_name']).' &nbsp; ชั้น '.h(class_room_short($c['class'], $room)).' &nbsp; หน่วยกิต '.h((float) $c['credit']).' &nbsp; ภาคเรียนที่ '.$t.' ปีการศึกษา '.$y.'<br>ครูผู้สอน '.h($c['teacher']).'</p>'
         .'<table><tr><th>เลขที่</th><th>รหัส</th><th>ชื่อ-นามสกุล</th><th>เวลาเรียน (%)</th><th>กลางภาค</th><th>ปลายภาค</th><th>รวม</th><th>ผลการเรียน</th></tr>';
     foreach ($rows as $r) {
-        $h .= '<tr><td class="c">'.h($r['number']).'</td><td>'.h($r['code']).'</td><td>'.h($r['name']).'</td><td class="c">'.($r['total'] ? number_format($r['present'] * 100 / $r['total'], 1) : '-')
+        $h .= '<tr><td class="c">'.h($r['number']).'</td><td>'.h($r['code']).'</td><td>'.h($r['name']).'</td><td class="c">'.(isset($man[(int) $r['student_id']]) ? number_format($man[(int) $r['student_id']], 1) : ($r['total'] ? number_format($r['present'] * 100 / $r['total'], 1) : '-'))
             .'</td><td class="c">'.h($r['midterm']).'</td><td class="c">'.h($r['final']).'</td><td class="c">'.((int) $r['midterm'] + (int) $r['final']).'</td><td class="c"><b>'.h($r['grade']).'</b></td></tr>';
     }
     print_page('ปพ.5', $h.'</table><p style="margin-top:40px">ลงชื่อ ........................................ ครูผู้สอน &nbsp;&nbsp;&nbsp; ลงชื่อ ........................................ หัวหน้างานวัดผล</p>');

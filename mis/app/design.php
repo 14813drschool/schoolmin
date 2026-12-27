@@ -561,9 +561,11 @@ function rows_task_study_record_Record()
         $np = preg_split('/\s+/u', trim((string) $s['name']), 2);
         return '<td class="c">'.h($s['number'] ?: $s['sno']).'</td><td class="c">'.h($s['code']).'</td><td style="white-space:nowrap"><span style="display:inline-block;min-width:150px">'.h($np[0]).'</span>'.h($np[1] ?? '').'</td>';
     };
-    $attCells = function ($s) use ($att) {
+    $attMan = att_manual([(int) $c['id']])[(int) $c['id']] ?? []; // เวลาเรียนที่แอดมิน/วิชาการกรอกย้อนหลัง
+    $attCells = function ($s) use ($att, $attMan) {
         [$n, $pr] = $att[(int) $s['student_id']] ?? [0, 0];
-        return '<td class="c">'.$pr.'</td><td class="c">'.($n ? number_format($pr * 100 / $n, 0) : '100').'</td>';
+        $m = $attMan[(int) $s['student_id']] ?? null;
+        return '<td class="c">'.$pr.'</td><td class="c">'.($m !== null ? number_format($m, 0) : ($n ? number_format($pr * 100 / $n, 0) : '100')).'</td>';
     };
     $unitMarkAll = array_sum(array_map(fn($u) => (float) $u['mark'], $units));
     // ปุ่มบันทึก/เคลียร์ท้ายตาราง: แบบเดียวกับต้นฉบับ (formframefooter + #Savebtns / #Clearbtns ของ main.css)
@@ -741,6 +743,7 @@ function act_task_study_record_SaveRecord(): void
         foreach (q('SELECT `student_id`, COUNT(*) n, SUM(`status` IN (\''.implode("','", \Attendance\Sheet\Model::PRESENT).'\')) p FROM {attendance} WHERE `course_id`=? GROUP BY `student_id`', [(int) $c['id']]) as $r) {
             $attPct[(int) $r['student_id']] = (int) $r['n'] ? (int) $r['p'] * 100 / (int) $r['n'] : null;
         }
+        $attPct = (att_manual([(int) $c['id']])[(int) $c['id']] ?? []) + $attPct; // เวลาเรียนที่กรอกย้อนหลังใช้แทนการเช็คชื่อ
         foreach ((array) ($_POST['fin'] ?? []) as $gid => $fv) {
             $gid = (int) $gid;
             $row = q1('SELECT `student_id` FROM {grade} WHERE `id`=? AND `course_id`=?'.($hr ? ' AND `room`='.$hr : ''), [$gid, (int) $c['id']]);

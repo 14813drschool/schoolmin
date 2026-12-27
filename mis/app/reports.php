@@ -191,7 +191,7 @@ function person_sign_img(string $name, int $left = 20, int $h = 44): string
 }
 
 /** เวลาเรียนร้อยละของนักเรียนในรายวิชา [course => [sid => pct]] */
-function rpt_attendance(array $courseIds): array
+function rpt_attendance(array $courseIds, bool $withManual = true): array
 {
     $out = [];
     if (!$courseIds) {
@@ -218,6 +218,12 @@ function rpt_attendance(array $courseIds): array
         foreach ($tot as $c => $ss) {
             foreach ($ss as $s => $v) {
                 $out[$c][$s] = $v[0] ? ($v[1] ?? 0) * 100 / $v[0] : null;
+            }
+        }
+        // ร้อยละที่แอดมิน/วิชาการกรอกไว้ ใช้แทนการเช็คชื่อ
+        foreach ($withManual ? att_manual($ids) : [] as $c => $ss) {
+            foreach ($ss as $s => $v) {
+                $out[$c][$s] = $v;
             }
         }
     } catch (\Throwable $e) {

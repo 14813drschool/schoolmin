@@ -218,7 +218,8 @@ function imp_merge_course(int $dup, int $keep): void
     q('UPDATE IGNORE {attendance} SET `course_id`=? WHERE `course_id`=?', [$keep, $dup]);
     q('DELETE FROM {attendance} WHERE `course_id`=?', [$dup]);
     q('UPDATE IGNORE {mis_data} SET `r1`=? WHERE `kind`=\'att_hour\' AND `r1`=?', [(string) $keep, (string) $dup]);
-    q('DELETE FROM {mis_data} WHERE `kind` IN (\'att_hour\',\'approved\',\'ask\') AND `r1`=?', [(string) $dup]);
+    q('UPDATE IGNORE {mis_data} SET `r1`=? WHERE `kind`=\'att_pct\' AND `r1`=?', [(string) $keep, (string) $dup]);
+    q('DELETE FROM {mis_data} WHERE `kind` IN (\'att_pct\',\'att_hour\',\'approved\',\'ask\') AND `r1`=?', [(string) $dup]);
     q('DELETE FROM {course} WHERE `id`=?', [$dup]);
 }
 

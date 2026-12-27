@@ -962,15 +962,49 @@ function student_row_cells(array $s): array
     return [$s['number'], h($s['student_id']), h($pre.$first), h($last), (int) $s['active'] ? 'ศึกษาอยู่' : 'พ้นสภาพ'];
 }
 
+/** ผู้ดูแล / วิชาการ: นักเรียนทั้งโรงเรียนของปีการศึกษาที่เลือกดู เรียงตามเลขประจำตัว ($cid = เฉพาะระดับชั้น, 0 = ทุกชั้น) */
+function school_students(int $cid = 0): array
+{
+    $all = q('SELECT S.*, U.`name`, U.`active` FROM {student} S JOIN {user} U ON U.`id`=S.`id` ORDER BY LENGTH(S.`student_id`), S.`student_id`');
+    $y = term()[0];
+    $past = $y < cur_term()[0] ? year_rooms($y) : null;
+    $o = [];
+    foreach ($all as $s) {
+        if ($past !== null) { // ปีที่ผ่านมา: ชั้น/ห้อง/เลขที่ ตามประวัติของปีนั้น
+            if (!($h = $past[(int) $s['id']] ?? null)) {
+                continue;
+            }
+            $s = array_merge($s, ['class' => (int) $h['class'], 'room' => (int) $h['room'], 'number' => $h['number'] ?? $s['number']]);
+        } elseif (!(int) $s['active']) {
+            continue;
+        }
+        if (!$cid || (int) $s['class'] === $cid) {
+            $o[] = $s;
+        }
+    }
+    return $o;
+}
+
 function rows_task_report_pp6()
 {
     $rows = '';
-    foreach (advisor_students() as $s) {
+    $admin = is_school_admin();
+    $cid = (int) ($_GET['c'] ?? 0);
+    foreach ($admin ? school_students($cid) : advisor_students() as $s) {
         $cells = student_row_cells($s);
-        $cells[] = h(advisor_short());
+        $cells[] = h($admin ? class_room_full((int) $s['class'], (int) $s['room']) : advisor_short());
         // ปุ่มแบบระบบเดิม: สีส้มอมชมพู ไอคอนแว่นขยาย "พิมพ์ ปพ.6" (ชี้แล้วเป็นสีเขียว)
         $cells[] = ['<a href="?module=task&amp;option=report_pp6&amp;func=Print&amp;StudentId='.pp6_sid_url($s).'" id="pinkgreenbtns" style="display:inline-block;white-space:nowrap;padding:3px 7px"><i class="fa fa-search" style="font-size:13px"></i> พิมพ์ ปพ.6</a>', ' align="center"'];
         $rows .= tr($cells);
+    }
+    if ($admin) {
+        // ผู้ดูแล / วิชาการ: ทั้งโรงเรียน เลือกระดับชั้นได้ (ครูประจำชั้นเห็นเฉพาะห้องของตนเหมือนเดิม)
+        $pick = sel('c', ['' => 'ทุกระดับชั้น'] + cats('class'), $cid ?: '', 'class="general radius searchborder" style="height:25px;width:150px" onchange="location.href=\'?module=task&option=report_pp6&c=\'+this.value"');
+        return ['TBODY0' => $rows, '__REPLACE__' => [
+            '<td><select id="columns"' => '<td style="padding-right:5px">'.$pick.'</td> <td><select id="columns"',
+            'รายชื่อนักเรียนประจำชั้น {{ADVSHORT}}' => 'รายชื่อนักเรียน'.($cid ? ' '.h(cat('class', $cid)) : 'ทั้งโรงเรียน'),
+            'รายชื่อนักเรียนประจำชั้น' => 'รายชื่อนักเรียนทั้งโรงเรียน',
+        ]];
     }
     return $rows;
 }

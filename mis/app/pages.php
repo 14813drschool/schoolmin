@@ -179,7 +179,7 @@ function admin_room_override(): void
 /** แถบเลือกห้องสำหรับผู้ดูแล (แสดงในหน้างานครู) */
 function admin_room_picker(): string
 {
-    if (!is_school_admin() || ($_GET['module'] ?? '') !== 'task') {
+    if (!is_school_admin() || ($_GET['module'] ?? '') !== 'task' || ($_GET['option'] ?? '') === 'report_pp6') { // หน้าพิมพ์ ปพ.6 แสดงทั้งโรงเรียนอยู่แล้ว
         return '';
     }
     $cur = preg_match('/^\d+\|\d+$/', (string) ($_COOKIE['mis_adv_room'] ?? '')) ? (string) $_COOKIE['mis_adv_room'] : '';

@@ -27,12 +27,14 @@ mis_headers();
 <script type="text/javascript" src="scripts/faceform.js"></script>
 <script type="text/javascript" src="scripts/MM_findObj.js"></script>
 <script type="text/javascript">
+<?php $loginErr = (string) ($_GET['error'] ?? ''); if ($loginErr === '') { /* เข้าสู่ระบบไม่สำเร็จ: แสดงกล่องแจ้งเตือนบนหน้าแทนการเปิดฟอร์ม */ ?>
 	jQuery(document).ready(function() {
 		jQuery.facebox({ 
-			ajax: "login_form.php?role=teacher<?php echo isset($_GET['error']) ? '&error=1' : ''; ?>" ,
+			ajax: "login_form.php?role=teacher" ,
 			opacity      : 0.1
 		} )
 	});
+<?php } ?>
 </script>
 <script type="text/javascript">
 function GetLink(goto){
@@ -43,6 +45,9 @@ function GetLink(goto){
 }
 </script>
 <style type='text/css'>
+/* กล่องแจ้งเตือนเข้าสู่ระบบไม่สำเร็จ (แบบระบบเดิม) */
+.login-err { display:inline-block; background:#fff; border:1px solid #F1A1A1; border-radius:3px; padding:9px 10px; font:13px tahoma, arial, sans-serif; color:#000; box-shadow:0 1px 3px rgba(0,0,0,.08); margin:0 }
+.login-err-i { display:inline-block; width:13px; height:13px; line-height:13px; border-radius:50%; background:#E00; color:#fff; font:bold 10px arial, sans-serif; text-align:center; vertical-align:0; margin-right:3px }
 
 /* CSS reset */
 body,div,dl,dt,dd,ul,ol,li,h1,h2,h3,h4,h5,h6,pre,form,fieldset,input,textarea,p,blockquote,th,td { 
@@ -106,6 +111,17 @@ input:-webkit-autofill:focus {
 <tr>
 <td colspan="15" valign="top"><p style="margin:80px"></p></td>
 </tr>
+<?php if ($loginErr !== '') { ?>
+<tr>
+<td colspan="15" valign="top" style="text-align:left;padding:0 0 12px 16px">
+<?php if ($loginErr === '403') { ?>
+<div class="login-err"><b style="color:#E74C3C;font-family:arial, sans-serif">Code: 403 - Error: Forbidden ไม่มีสิทธิ์เข้าใช้งาน</b></div>
+<?php } else { ?>
+<div class="login-err"><span class="login-err-i">!</span> ชื่อเข้าใช้ระบบหรือรหัสผ่านไม่ถูกต้อง</div>
+<?php } ?>
+</td>
+</tr>
+<?php } ?>
 <tr>
 <td colspan="9" valign="top" align="center" style="padding-left:3em;padding-top:25px;text-align:center"></td>
 <td align="center">&nbsp;</td>

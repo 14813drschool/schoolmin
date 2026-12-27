@@ -13,6 +13,7 @@ header_remove('Content-Security-Policy');
 <tr>
   <td align="center">
   <form name="login" method="post" action="chkteacher.php">
+    <input type="hidden" name="role" value="<?php echo htmlspecialchars($role, ENT_QUOTES, 'UTF-8'); ?>">
     <table border="0" cellpadding="0" cellspacing="0">
       <tr>
         <td><img src="images/spacer.gif" width="100" height="1" border="0" alt="" /></td>

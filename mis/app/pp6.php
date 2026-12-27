@@ -96,7 +96,7 @@ function pp6_years(array $s): array
         }
     }
     if (!$o) {
-        $o[cur_term()[0]] = pp6_level((int) $s['class'])[1];
+        $o[term()[0]] = pp6_level((int) $s['class'])[1]; // ปีการศึกษาที่ผู้ใช้เลือกดูอยู่
     }
     ksort($o);
     return $o;
@@ -117,13 +117,14 @@ function pp6_advisors(array $s): array
         $cl = (int) $r['class'] ?: room_class((int) $r['room']);
         $hist[(int) $r['year']] ??= ['class' => $cl, 'room' => room_class((int) $r['room']) === $cl ? (int) $r['room'] : 0];
     }
-    $cy = cur_term()[0];
-    $hist[$cy] = ['class' => (int) $s['class'], 'room' => (int) $s['room']];
-    $hist = array_filter($hist, fn($y) => $y <= $cy, ARRAY_FILTER_USE_KEY);
+    $real = cur_term()[0];                  // ปีการศึกษาปัจจุบันของระบบ: ห้อง/ครูที่ปรึกษาปัจจุบัน
+    $hist[$real] = ['class' => (int) ($s['_cur_class'] ?? $s['class']), 'room' => (int) ($s['_cur_room'] ?? $s['room'])];
+    $lim = min(term()[0], $real);           // ดูปีที่ผ่านมา = แสดงถึงปีนั้น / ปรับล่วงหน้า = แสดงถึงปีปัจจุบัน
+    $hist = array_filter($hist, fn($y) => $y <= $lim, ARRAY_FILTER_USE_KEY);
     ksort($hist);
     foreach ($hist as $y => $h) {
         $room = (int) ($h['room'] ?? 0);
-        $pids = $y === $cy ? (room_advisors()[$room] ?? []) : (json_decode((string) md_get('adv_hist', $y, $room), true) ?: []);
+        $pids = $y === $real ? (room_advisors()[$room] ?? []) : (json_decode((string) md_get('adv_hist', $y, $room), true) ?: []);
         [$t, $n] = pp6_level((int) ($h['class'] ?? 0));
         $rn = room_short($room);
         $rows[] = [$y, pp6_level_name($t, $n).(strpos($rn, '/') !== false ? substr($rn, strrpos($rn, '/')) : ''), implode(', ', array_filter(array_map(fn($p) => $po[$p] ?? '', $pids)))];
@@ -303,20 +304,35 @@ function act_task_report_pp6_Print(): void
     }
     $sid = (int) $s['id'];
     $tab = max(1, min(7, (int) ($_GET['Tab'] ?? 1)));
+    // พิมพ์ตามปีการศึกษา/ภาคเรียนที่ผู้ใช้เลือกดูอยู่ (ไม่ใช่ปีที่ระบบตั้งเป็นปัจจุบัน): ปีที่ผ่านมาใช้ชั้น/ห้องตามประวัติของปีนั้น
+    [$vy, $vt] = term();
+    $cy = (int) ($_GET['Year'] ?? 0) ?: $vy;  // พิมพ์จากหน้าพิมพ์เอกสาร (ระบุปีมา) / จากหน้าครู (ปีที่เลือกดู)
+    $ct = (int) ($_GET['Term'] ?? 0) ?: $vt;
+    if ($cy < cur_term()[0] && ($yr = year_rooms($cy)[$sid] ?? null)) {
+        $s['_cur_class'] = $s['class'];
+        $s['_cur_room'] = $s['room'];
+        $s['class'] = (int) $yr['class'];
+        $s['room'] = (int) $yr['room'];
+        $s['number'] = $yr['number'] ?? $s['number'];
+    }
     [$band, $levels] = pp6_band((int) $s['class']);
     [$lt, $ln] = pp6_level((int) $s['class']);
-    $cy = cur_term()[0];
     $rn = room_short((int) $s['room']);
     $roomNo = strpos($rn, '/') !== false ? substr($rn, strrpos($rn, '/') + 1) : $rn;
     $school = cfg('school_name', 'โรงเรียนดรุณราษฎร์วิทยา');
     $base = 'index.php?module=task&option=report_pp6&func=PrintMattayomReport&StudentId='.pp6_sid_url($s);
     $years = pp6_years($s);
-    $year = isset($years[(int) ($_GET['Year'] ?? 0)]) ? (int) $_GET['Year'] : array_key_last($years);
-    $stab = max(1, min(6, (int) ($_GET['subtab'] ?? 1)));
+    // ครูที่ปรึกษา: ดูผลการเรียนได้ถึงปีการศึกษาที่ตนเป็นครูที่ปรึกษา (ปีที่เลือกดูอยู่) — ม.1 ปี 67 ดูได้ปี 67, ม.2 ปี 68 ดูได้ 67-68, ม.3 ปี 69 ดูได้ทั้งหมด
+    // ผู้บริหาร / วิชาการ ดูได้ทุกปี
+    if (!is_manager() && !in_array('academic', user_modules(), true)) {
+        $years = array_filter($years, fn($y) => $y <= $vy, ARRAY_FILTER_USE_KEY) ?: [$vy => $ln];
+    }
+    $year = isset($years[(int) ($_GET['Year'] ?? 0)]) ? (int) $_GET['Year'] : (isset($years[$vy]) ? $vy : array_key_last($years));
+    $stab = max(1, min(6, (int) ($_GET['subtab'] ?? ((int) ($_GET['Term'] ?? ($year === $vy ? $vt : 1)) === 2 ? 4 : 1))));
     $term = $stab > 3 ? 2 : 1;
     $items = [];
     foreach ([1 => 'หน้าปก', 2 => 'ปกใน', 3 => 'เกณฑ์การจบหลักสูตร', 4 => 'ข้อมูลส่วนตัว', 5 => 'ความเจริญเติบโต', 6 => 'ผลการเรียน', 7 => 'ผลประเมินตลอดหลักสูตร'] as $k => $l) {
-        $items[] = [$base.($k === 6 ? '&Term='.cur_term()[1].'&Year='.$cy : '').'&Tab='.$k, $l, $k === $tab];
+        $items[] = [$base.($k === 6 ? '&Term='.$vt.'&Year='.$vy : '').'&Tab='.$k, $l, $k === $tab];
     }
     $tabs = pp6_tabbar($items, 20, 'margin-top:10px', 'margin-top:10px;margin-left:5px', 'width:100%;font-size:14px;text-align:left').pp6_line().'<div>&nbsp;</div></div>';
     $sub = $s['name'].' ระดับชั้น'.pp6_level_name($lt, $ln).'/'.$roomNo.' ปีการศึกษา '.$cy;

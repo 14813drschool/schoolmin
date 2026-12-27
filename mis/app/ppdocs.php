@@ -708,7 +708,7 @@ function ppd_pp3(array $students): void
     $band = $first ? ppd_band($first) : ((string) ($_GET['grad'] ?? 'j') === 's' ? 's' : 'j');
     $sts = student_status();
     $adate = ppd_date('adate', $first ? ppd_status($first)['grad'] : '');
-    $year = (int) ($_GET['gy'] ?? 0) ?: ($adate !== '' ? ppd_acyear($adate) : cur_term()[0]);
+    $year = (int) ($_GET['gy'] ?? 0) ?: ($adate !== '' ? ppd_acyear($adate) : term()[0]); // ปีการศึกษาที่ผู้ใช้เลือกดูอยู่
     $rows = [];
     $cnt = ['m' => 0, 'f' => 0];
     foreach ($students as $i => $s) {
@@ -849,7 +849,7 @@ function adm_pp7(bool $post)
     return ppd_pick('pp7', 'ใบรับรองผลการเรียน (ปพ.7)', 'พิมพ์ตามแบบใบรับรองผลการเรียนของโรงเรียน (เลือกตราหัวเอกสารเป็นโลโก้โรงเรียนหรือตราครุฑได้) — บรรทัดที่ 1 เว้นว่างได้ ระบบใส่สถานภาพให้อัตโนมัติ (กำลังศึกษาอยู่ในระดับชั้น… / สำเร็จการศึกษา… / ออกจากโรงเรียน…) '
         .'— ชื่อบิดา มารดา สัญชาติ ศาสนา ดึงจาก "บันทึกข้อมูล ปพ.6"',
         ppd_opt_row('ตราหัวเอกสาร', '<label style="margin-right:18px;cursor:pointer"><input type="radio" name="mark" value="logo" checked/> โลโก้โรงเรียน</label><label style="cursor:pointer"><input type="radio" name="mark" value="garuda"/> ตราครุฑ</label>')
-        .ppd_opt_row('เลขที่', $in('no', '', 120, '1/'.cur_term()[0]).' <span class="gray_12">พิมพ์ทั้งห้อง เลขที่จะเพิ่มทีละ 1 (เช่น 1/'.cur_term()[0].', 2/'.cur_term()[0].' …) เว้นว่างได้</span>')
+        .ppd_opt_row('เลขที่', $in('no', '', 120, '1/'.term()[0]).' <span class="gray_12">พิมพ์ทั้งห้อง เลขที่จะเพิ่มทีละ 1 (เช่น 1/'.cur_term()[0].', 2/'.cur_term()[0].' …) เว้นว่างได้</span>')
         .ppd_opt_row('บรรทัดที่ 1', $in('l1', '', 520, 'เว้นว่าง = สถานภาพอัตโนมัติ เช่น กำลังศึกษาอยู่ในระดับชั้นมัธยมศึกษาปีที่ 4'))
         .ppd_opt_row('บรรทัดที่ 2', $in('l2', 'มีความประพฤติดี เรียบร้อย', 520))
         .ppd_opt_row('บรรทัดที่ 3', $in('l3', '', 520, 'เช่น เป็นนักดนตรีของโรงเรียน / ออกให้เพื่อใช้ศึกษาต่อ'))

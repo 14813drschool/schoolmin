@@ -382,7 +382,7 @@ function adm_student(bool $post)
         .'<input type="text" name="q" class="sq" value="'.h($f['q']).'" placeholder="ค้นหานักเรียน" title="รหัส ชื่อ ชื่อเล่น เลขบัตรประชาชน วิธีการเข้าเรียน" style="width:205px"/> <button type="submit" title="ค้นหา" style="border:0;background:none;cursor:pointer;padding:0 4px;vertical-align:middle"><i class="fa fa-search" style="font-size:19px;color:#666"></i></button></div></form>';
     $n = min(count($list), 1500);
     $tools = head_btn('อัพเดต', a_url('csv_import').'#phones', 'reload').head_btn('นำเข้าไฟล์', a_url('csv_import').'#students', 'download').head_btn('ส่งออกไฟล์', a_url('student', '&export=1&'.$qs), 'upload')
-        .head_btn('เพิ่ม', a_url('student', '&func=Edit'), 'plus')
+        .head_btn('อัพโหลดรูป', a_url('student', '&func=Photos'), 'photo').head_btn('เพิ่ม', a_url('student', '&func=Edit'), 'plus')
         .str_replace('<a href="#"', '<a href="javascript:void(0)" onclick="if(!document.querySelector(\'input[name^=del_ids]:checked\')){AlertBox.alert(\'<br>โปรดติ๊กเลือกนักเรียนที่ต้องการลบ\',\'\');return false}return misConfirm(this,\'ลบนักเรียนที่เลือก (รวมผลการเรียน)?\',function(){document.forms.stlist.submit()})"', head_btn('ลบ', '#', 'del'))
         .str_replace('<a href="#"', '<a href="javascript:void(0)" onclick="OpenHelp(\'help/?module=task&amp;option=school_attendance_report\')"', head_btn('ช่วยเหลือ', '#', 'help'));
     $tools = '<div style="float:right">'.$tools.'</div>';
@@ -449,13 +449,21 @@ function adm_student_Delete(bool $post)
 /** บันทึกรูปประจำตัว (datas/avatar/{id}.ext ที่เดียวกับ SMS) */
 function save_photo(int $id, string $field = 'photo'): void
 {
-    if (empty($_FILES[$field]['tmp_name']) || !is_uploaded_file($_FILES[$field]['tmp_name'])) {
-        return;
+    if (!empty($_FILES[$field]['tmp_name']) && is_string($_FILES[$field]['tmp_name'])) {
+        photo_store($id, $_FILES[$field]['tmp_name']);
     }
-    $info = @getimagesize($_FILES[$field]['tmp_name']);
+}
+
+/** ย่อและเก็บรูปที่อัปโหลดเป็นรูปประจำตัว (แทนรูปเดิม) คืน true เมื่อสำเร็จ */
+function photo_store(int $id, string $tmp): bool
+{
+    if (!is_uploaded_file($tmp)) {
+        return false;
+    }
+    $info = @getimagesize($tmp);
     $types = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp'];
     if (!$info || !isset($types[$info[2]])) {
-        return;
+        return false;
     }
     $dir = ROOT_PATH.DATA_FOLDER.'avatar/';
     @mkdir($dir, 0755, true);
@@ -464,7 +472,7 @@ function save_photo(int $id, string $field = 'photo'): void
     foreach (glob($dir.$id.'.*') ?: [] as $old) {
         @unlink($old);
     }
-    if (function_exists('imagecreatefromstring') && ($src = @imagecreatefromstring((string) file_get_contents($_FILES[$field]['tmp_name'])))) {
+    if (function_exists('imagecreatefromstring') && ($src = @imagecreatefromstring((string) file_get_contents($tmp)))) {
         $w = imagesx($src);
         $h = imagesy($src);
         $side = min($w, $h);
@@ -476,10 +484,82 @@ function save_photo(int $id, string $field = 'photo'): void
             default => imagejpeg($dst, $dir.$id.'.jpg', 85),
         };
         if ($ok) {
-            return;
+            return true;
         }
     }
-    move_uploaded_file($_FILES[$field]['tmp_name'], $dir.$id.'.'.$types[$info[2]]);
+    return move_uploaded_file($tmp, $dir.$id.'.'.$types[$info[2]]);
+}
+
+/**
+ * อัพโหลดรูปนักเรียนหลายคนพร้อมกัน: จับคู่จากชื่อไฟล์ = เลขประจำตัวนักเรียน (12345.jpg หรือ 12345 ชื่อ.jpg)
+ * เบราว์เซอร์ย่อรูปแล้วส่งเป็นชุดเล็ก ๆ (Vercel รับได้ไม่เกิน 4.5 MB ต่อครั้ง)
+ */
+function adm_student_Photos(bool $post)
+{
+    if ($post) {
+        $ok = [];
+        foreach ((array) ($_FILES['p']['tmp_name'] ?? []) as $sid => $tmp) {
+            $sid = (int) $sid;
+            if ($sid && is_string($tmp) && $tmp !== '' && q1('SELECT 1 x FROM {student} WHERE `id`=?', [$sid]) && photo_store($sid, $tmp)) {
+                $ok[] = $sid;
+            }
+        }
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => $ok]);
+        exit;
+    }
+    $map = [];
+    $no = 0;
+    $act = 0;
+    foreach (q('SELECT S.`id`, S.`student_id`, S.`class`, S.`room`, U.`name`, U.`active` FROM {student} S JOIN {user} U ON U.`id`=S.`id`') as $s) {
+        $has = \Gcms\Api::getAvatarUrl((int) $s['id']) ? 1 : 0;
+        if ((int) $s['active']) {
+            $act++;
+            $no += $has ? 0 : 1;
+        }
+        if (trim((string) $s['student_id']) !== '') {
+            $map[' '.trim((string) $s['student_id'])] = [(int) $s['id'], $s['name'], class_room_full((int) $s['class'], (int) $s['room']).((int) $s['active'] ? '' : ' (พ้นสภาพ)'), $has];
+        }
+    }
+    $body = '<style>.ph-w{width:983px;margin:0 auto;text-align:left;font-size:14px}.ph-drop{display:block;border:2px dashed #9CC797;border-radius:8px;background:#F7FBF6;padding:26px 14px;text-align:center;cursor:pointer;color:#3d6b39}.ph-drop.on{background:#E3F3DF}.ph-drop b{font-size:17px}'
+        .'.ph-bar{display:flex;align-items:center;gap:12px;margin:10px 0;min-height:32px;flex-wrap:wrap}.ph-go{background:#1E8449;border:0;border-radius:5px;color:#fff;font-size:15px;padding:7px 18px;cursor:pointer}.ph-go:disabled{background:#b8c4bc;cursor:default}'
+        .'.ph-t{width:100%;border-collapse:collapse;background:#fff}.ph-t th,.ph-t td{border:1px solid #d6e4ee;padding:5px 8px;font-size:13px;text-align:left;vertical-align:middle}.ph-t th{background:#EAF4FB}.ph-t img{width:48px;height:48px;object-fit:cover;object-position:50% 25%;border-radius:3px;display:block;background:#eee}.ph-ok{color:#1E8449}.ph-wn{color:#B9770E}.ph-er{color:#C0392B}</style>'
+        .'<div class="ph-w"><p style="margin:0 0 8px">ตั้งชื่อไฟล์รูปเป็น<b>เลขประจำตัวนักเรียน</b> เช่น <b>12345.jpg</b> หรือ <b>12345 สมชาย ใจดี.jpg</b> แล้วเลือกพร้อมกันได้ทั้งห้องหรือทั้งโรงเรียน ระบบจะแสดงรายการให้ตรวจก่อนอัพโหลด <span class="gray_12">(นักเรียนที่ศึกษาอยู่ '.number_format($act).' คน ยังไม่มีรูป '.number_format($no).' คน)</span></p>'
+        .'<label class="ph-drop" id="phDrop"><input type="file" id="phFile" multiple accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px"/><b>คลิกเพื่อเลือกรูป</b> หรือลากไฟล์/โฟลเดอร์มาวางที่นี่<br><span class="gray_12">ไฟล์ JPG, PNG, WEBP</span></label>'
+        .'<div class="ph-bar"><button type="button" class="ph-go" id="phGo" disabled>อัพโหลด</button><label><input type="checkbox" id="phSkip"/> ข้ามคนที่มีรูปอยู่แล้ว</label><span id="phMsg"></span></div>'
+        .'<table class="ph-t" id="phT" style="display:none"><thead><tr><th style="width:56px">รูป</th><th>ชื่อไฟล์</th><th style="width:110px">เลขประจำตัว</th><th>ชื่อ-นามสกุล</th><th>ชั้น</th><th style="width:230px">สถานะ</th></tr></thead><tbody></tbody></table></div>';
+    $js = '<script>(function(){var M='.json_encode($map ?: new stdClass(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP).',URLP='.json_encode(a_url('student', '&func=Photos')).';'
+        .<<<'JS'
+var $=function(i){return document.getElementById(i)},L=[],busy=false,B=$("phT").tBodies[0],go=$("phGo"),skip=$("phSkip"),msg=$("phMsg");
+function key(n){n=n.replace(/\.[^.]*$/,"").trim();if(M[" "+n])return n;var m=n.match(/^(\d+)(?=\D)/);return m&&M[" "+m[1]]?m[1]:""}
+function st(r,c,t){r.c=c;r.tr.cells[5].className=c;r.tr.cells[5].textContent=t}
+function shrink(f){return createImageBitmap(f,{imageOrientation:"from-image"}).then(function(b){var k=Math.min(1,700/Math.min(b.width,b.height)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(b.width*k));c.height=Math.max(1,Math.round(b.height*k));
+var x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(b,0,0,c.width,c.height);b.close&&b.close();return new Promise(function(ok,no){c.toBlob(function(o){o?ok(o):no()},"image/jpeg",.88)})})}
+function todo(){return L.filter(function(r){return r.blob&&!r.done&&!(skip.checked&&r.s[3])})}
+function label(){L.forEach(function(r){if(!r.blob||r.done||r.c==="ph-er")return;if(r.s[3])st(r,"ph-wn",skip.checked?"มีรูปอยู่แล้ว (ข้าม)":"มีรูปอยู่แล้ว จะแทนที่ด้วยรูปนี้");else st(r,"ph-ok","พร้อมอัพโหลด")});
+var n=todo().length,bad=L.filter(function(r){return !r.s||r.err}).length;go.disabled=busy||!n;go.textContent=n?"อัพโหลด "+n+" รูป":"อัพโหลด";if(!busy&&!msg.dataset.keep)msg.textContent=L.length?"เลือก "+L.length+" ไฟล์"+(bad?" / ใช้ไม่ได้ "+bad+" ไฟล์ (ตัวอักษรสีแดง)":""):""}
+async function add(fs){if(busy)return;fs=[].slice.call(fs).filter(function(f){return !/^\./.test(f.name)&&(/^image\//.test(f.type)||/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name))});if(!fs.length){msg.textContent="ไม่พบไฟล์รูป";return}
+busy=true;delete msg.dataset.keep;go.disabled=true;$("phT").style.display="";function bn(f){return f.name.replace(/\.[^.]*$/,"")}fs.sort(function(a,b){return bn(a).localeCompare(bn(b),"th",{numeric:true})});
+for(var i=0;i<fs.length;i++){var f=fs[i],k=key(f.name),s=k?M[" "+k]:null,r={f:f,s:s,tr:B.insertRow()};for(var c=0;c<6;c++)r.tr.insertCell();r.tr.cells[1].textContent=f.name;L.push(r);msg.textContent="กำลังเตรียมรูป "+(i+1)+"/"+fs.length;
+if(!s){r.err=1;st(r,"ph-er","ไม่พบเลขประจำตัวนี้ในทะเบียน");continue}
+r.tr.cells[2].textContent=k;r.tr.cells[3].textContent=s[1];r.tr.cells[4].textContent=s[2];
+if(L.some(function(o){return o!==r&&o.s&&o.s[0]===s[0]&&!o.err&&!o.done})){r.err=1;st(r,"ph-er","ซ้ำกับไฟล์ก่อนหน้าของนักเรียนคนนี้ (ไม่ใช้ไฟล์นี้)");continue}
+try{r.blob=await shrink(f);var im=new Image();im.src=URL.createObjectURL(r.blob);r.tr.cells[0].appendChild(im)}catch(e){r.err=1;st(r,"ph-er","เปิดไฟล์รูปไม่ได้ (ใช้ JPG หรือ PNG)")}}
+busy=false;label()}
+$("phFile").addEventListener("change",function(){var f=[].slice.call(this.files);this.value="";add(f)});skip.addEventListener("change",label);
+var D=$("phDrop");["dragenter","dragover"].forEach(function(e){D.addEventListener(e,function(v){v.preventDefault();D.classList.add("on")})});["dragleave","drop"].forEach(function(e){D.addEventListener(e,function(v){v.preventDefault();D.classList.remove("on")})});
+function walk(en){return new Promise(function(ok){if(en.isFile)return en.file(function(f){ok([f])},function(){ok([])});var rd=en.createReader(),all=[];(function nx(){rd.readEntries(function(es){if(!es.length)return ok(all);Promise.all(es.map(walk)).then(function(a){a.forEach(function(x){all=all.concat(x)});nx()})},function(){ok(all)})})()})}
+D.addEventListener("drop",function(v){var es=[].slice.call(v.dataTransfer.items||[]).map(function(i){return i.webkitGetAsEntry&&i.webkitGetAsEntry()}).filter(Boolean),fs=v.dataTransfer.files;if(es.length)Promise.all(es.map(walk)).then(function(a){add([].concat.apply([],a))});else add(fs)});
+go.addEventListener("click",async function(){var T=todo();if(busy||!T.length)return;busy=true;go.disabled=true;skip.disabled=true;var n=0,bad=0;
+for(var i=0;i<T.length;){var g=[],z=0;while(i<T.length&&g.length<8&&(!g.length||z+T[i].blob.size<2500000)){z+=T[i].blob.size;g.push(T[i++])}
+var d=new FormData();g.forEach(function(r){d.append("p["+r.s[0]+"]",r.blob,"p.jpg");st(r,"","กำลังอัพโหลด...")});var ok=[];
+for(var t=0;t<2;t++){try{var q=await fetch(URLP,{method:"POST",body:d,credentials:"same-origin"});ok=(await q.json()).ok||[];break}catch(e){ok=[]}}
+g.forEach(function(r){if(ok.indexOf(r.s[0])>=0){r.done=1;r.s[3]=1;n++;st(r,"ph-ok","✓ อัพโหลดแล้ว")}else{bad++;st(r,"ph-er","อัพโหลดไม่สำเร็จ กดอัพโหลดอีกครั้ง")}});msg.textContent="อัพโหลดแล้ว "+n+"/"+T.length}
+busy=false;skip.disabled=false;msg.dataset.keep=1;msg.innerHTML="";var b=document.createElement("b");b.className=bad?"ph-er":"ph-ok";b.textContent=bad?"สำเร็จ "+n+" รูป / ไม่สำเร็จ "+bad+" รูป":"อัพโหลดเสร็จแล้ว "+n+" รูป";msg.appendChild(b);label()});
+window.addEventListener("beforeunload",function(e){if(busy||todo().length){e.preventDefault();e.returnValue=""}});
+})();</script>
+JS;
+    return ['อัพโหลดรูปนักเรียนหลายคน', $body.$js, '<div style="float:right">'.head_btn('กลับ', a_url('student'), 'x').'</div>'];
 }
 
 function adm_student_Edit(bool $post)
@@ -654,14 +734,7 @@ function adm_student_View(bool $post)
     $sheet = student_sheet($s);
     $self = a_url('student', '&func=View&StudentId='.pp6_sid_url($s));
     if (isset($_GET['print'])) {
-        $b = '<style>.sg th,.sg td{font-size:13px;line-height:1.15;padding:2px 5px}.sg th{width:22%;text-align:left;background:#f3f3f3;font-weight:normal;white-space:nowrap}.sg td{width:28%;font-weight:bold}.sg{margin-bottom:4px;table-layout:fixed}.sh{font-size:15px;font-weight:bold;margin:4px 0 1px}</style><div class="page"><div style="position:relative;min-height:112px">'
-            .rpt_head('ทะเบียนนักเรียน', 'รหัสนักเรียน '.$s['student_id'].' '.$s['name'].' ชั้น'.class_room_full((int) $s['class'], (int) $s['room']))
-            .'<img src="'.h(avatar_url($id)).'" alt="" style="position:absolute;right:0;top:0;width:88px;height:106px;object-fit:cover;border:1px solid #000"/></div>';
-        foreach ($sheet as $title => $items) {
-            $b .= '<div class="sh">'.h($title).'</div><table class="sg">'.student_sheet_rows($items).'</table>';
-        }
-        rpt_print('ทะเบียนนักเรียน '.$s['student_id'].' '.$s['name'], $b.rpt_signs([['นายทะเบียน', (string) rpt_signer('นายทะเบียน')], ['ผู้อำนวยการโรงเรียน', (string) rpt_signer('ผู้อำนวยการ')]])
-            .'<div class="small r" style="margin-top:8px">พิมพ์เมื่อ '.th_date('', ' ').'</div></div>');
+        sf_print($s); // ใบสมัครและมอบตัวนักเรียน 5 หน้า แบบระบบเดิม
     }
     $css = '<style>.sv{box-sizing:border-box;width:983px;margin:0 auto 12px;text-align:left}.sv-top{display:flex;gap:18px;border:1px solid #cdd9e3;border-radius:6px;background:#fff;padding:14px}.sv-top img.ph{width:110px;height:132px;object-fit:cover;border:1px solid #ccc;border-radius:4px;flex:none}'
         .'.sv-n{font:normal 30px/1.2 thaisansbold;color:#0F5A9C}.sv-m{font-size:14px;color:#444;line-height:1.8}.sv-h{font:normal 22px/1.3 thaisansbold;color:#0F5A9C;margin:12px 0 4px}'

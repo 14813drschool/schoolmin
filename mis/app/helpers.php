@@ -333,7 +333,7 @@ function render_page(string $title, string $content, string $module = ''): void
         '{{SEL01}}' => $sel === '01' ? "class='selected' " : '',
         '{{SEL02}}' => $sel === '02' ? "class='selected' " : '',
     ];
-    $html = strtr(tpl('layout_head.html'), $rep).strtr($GLOBALS['mis_top_override'] ?? tpl('layout_top.html'), $rep).(function_exists('admin_room_picker') ? admin_room_picker() : '').$content;
+    $html = strtr(tpl('layout_head.html'), $rep).strtr($GLOBALS['mis_top_override'] ?? tpl('layout_top.html'), $rep).$content;
     if (($logo = school_logo()) !== '../gallery/logo/school_logo.png') {
         $html = str_replace('../gallery/logo/school_logo.png', $logo, $html);
     }

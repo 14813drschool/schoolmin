@@ -26,9 +26,20 @@ function md_ensure(): void
     @touch($marker);
 }
 
+/** อ่านทั้งชนิดไว้ล่วงหน้า (หน้าที่เรียก md_get ทีละแถวหลายร้อยครั้ง) */
+function md_preload(string $kind): void
+{
+    $m = [];
+    foreach (md_rows($kind) as $r) {
+        $m[$r['r1'].'|'.$r['r2'].'|'.$r['r3']] = $r['value'];
+    }
+    $GLOBALS['md_pre'][$kind] = $m;
+}
+
 function md_set(string $kind, $r1, $r2, $r3, ?string $value): void
 {
     md_ensure();
+    unset($GLOBALS['md_pre'][$kind]);
     // คะแนน (รายหน่วย ชั่วโมงกิจกรรม สอบแก้ไข ฯลฯ): เก็บประวัติการแก้ไข
     $old = defined('GLOG_MD') && isset(GLOG_MD[$kind]) ? md_get($kind, $r1, $r2, $r3) : false;
     if ($value === null || $value === '') {
@@ -69,6 +80,9 @@ function md_rows(string $kind, $r1 = null, $r2 = null): array
 function md_get(string $kind, $r1, $r2 = '', $r3 = ''): ?string
 {
     md_ensure();
+    if (isset($GLOBALS['md_pre'][$kind])) {
+        return $GLOBALS['md_pre'][$kind][$r1.'|'.$r2.'|'.$r3] ?? null;
+    }
     $r = q1('SELECT `value` FROM {mis_data} WHERE `kind`=? AND `r1`=? AND `r2`=? AND `r3`=?', [$kind, (string) $r1, (string) $r2, (string) $r3]);
     return $r['value'] ?? null;
 }
@@ -283,6 +297,13 @@ function rows_task_teacher_timetable()
     foreach (room_options() as $rid => $n) {
         $roomOpts .= '<option value="'.(int) $rid.'"'.($rid === $myRoom ? ' selected' : '').'>'.h($n).'</option>';
     }
+    if (is_school_admin()) { // ผู้ดูแล: เลือกดูตารางสอนของครูทุกคน
+        $ts = [$tid => $teacher['name'] ?? ''];
+        foreach (q('SELECT U.`id`, U.`name` FROM {personnel} P JOIN {user} U ON U.`id`=P.`id` WHERE U.`active`=1 ORDER BY U.`name`') as $r) {
+            $ts[(int) $r['id']] = $r['name'];
+        }
+        $tpl = preg_replace_callback('/<div class="titlenav"[^>]*>/', fn($m) => $m[0].'<span style="float:right;margin:2px 0 0 10px">'.sel('tt_teacher', $ts, $tid, 'data-noguard title="เลือกครู" style="height:25px;width:220px" onchange="location.href=\'?module=task&amp;option=teacher_timetable&amp;TeacherId=\'+this.value"').'</span>', $tpl, 1);
+    }
     $bar = '<div style="width:983px;margin:0 auto;text-align:right;padding:8px 0">'
         .'<span style="float:left;font-size:13px">พิมพ์ตารางเรียนของห้อง <select id="ttroom" style="height:26px">'.$roomOpts.'</select> '
         .'<a href="javascript:void(0)" onclick="var r=document.getElementById(\'ttroom\').value;if(r)window.open(\''.$pr.'room&ids=\'+r,\'_blank\');else alert(\'กรุณาเลือกห้อง\');" class="tt-btn" style="display:inline-block;padding:4px 10px;border-radius:4px;background:#EAF2F8;color:#1F618D">พิมพ์ตารางเรียน</a></span>'
@@ -341,7 +362,8 @@ function school_att(array $ids, string $from, string $to): array
 
 function rows_task_school_attendance_report()
 {
-    $students = advisor_students();
+    $students = task_students();
+    $wide = task_wide();
     $day = be_date_to_iso((string) ($_POST['attendance_date'] ?? $_GET['day'] ?? ''));
     $view = in_array($_POST['attendance_persent'] ?? $_GET['view'] ?? '', ['month', 'semester'], true) ? ($_POST['attendance_persent'] ?? $_GET['view']) : 'daily';
     $ids = array_map(fn($s) => (int) $s['id'], $students);
@@ -356,13 +378,13 @@ function rows_task_school_attendance_report()
         $rows = '';
         foreach ($students as $i => $s) {
             $v = $att[(int) $s['id']][$day] ?? '';
-            $rows .= zrow([$s['number'], h($s['student_id']), ['<span style="float:left;padding-left:10px">'.name_nbsp($s['name']).'</span>', ''],
-                ['<input type="text" readonly="readonly" name="att['.(int) $s['id'].']" id="satt'.(int) $s['id'].'" value="'.h($v).'" class="'.($v !== '' ? ATT_CLASS[$v] : '').'" onclick="ChangeVal(\'satt'.(int) $s['id'].'\', this.value==\'\'?\'ซ\':this.value);" style="width:30px;text-align:center;cursor:pointer"/>', ' class="box"']], $i);
+            $rows .= zrow([$s['number'], h($s['student_id']), ['<span style="float:left;padding-left:10px">'.name_nbsp($s['name']).'</span>', ''], ...task_room_cell($s), ...[
+                ['<input type="text" readonly="readonly" name="att['.(int) $s['id'].']" id="satt'.(int) $s['id'].'" value="'.h($v).'" class="'.($v !== '' ? ATT_CLASS[$v] : '').'" onclick="ChangeVal(\'satt'.(int) $s['id'].'\', this.value==\'\'?\'ซ\':this.value);" style="width:30px;text-align:center;cursor:pointer"/>', ' class="box"']]], $i);
         }
-        $body = list_table('บันทึก/รายงานการมาโรงเรียน ห้อง '.h(advisor_short()), ['เลขที่', 'รหัสนร.', 'ชื่อ-นามสกุล', 'สถานะ'], $rows, 'ม=มา ข=ขาด ล=ลา ป=ป่วย ส=สาย น=หนี',
+        $body = list_table('บันทึก/รายงานการมาโรงเรียน '.h(task_scope_text()), ['เลขที่', 'รหัสนร.', 'ชื่อ-นามสกุล', ...task_room_th(), ...['สถานะ']], $rows, 'ม=มา ข=ขาด ล=ลา ป=ป่วย ส=สาย น=หนี',
             "<a href=\"javascript:void(0);\" onclick=\"$('#schoolatt input[type=text]').each(function(){this.value='ม';this.className='blackcolor';});\" id=\"pinkgreenbtns\">มาทุกคน</a> "
             ."<a href=\"javascript:void(0);\" onclick=\"document.forms.schoolatt.submit();\" id=\"pinkgreenbtns\"><img src=\"../icon_tools/vec_add_white.png\" border=\"0\" height=\"16\"/> บันทึกการมาโรงเรียน</a>");
-        $body = '<form id="schoolatt" name="schoolatt" method="post" action="?module=task&option=school_attendance_report&func=SaveSchool&day='.$day.'">'.$body.'</form>'
+        $body = '<form id="schoolatt" name="schoolatt" method="post" data-pack="1" action="?module=task&option=school_attendance_report&func=SaveSchool&day='.$day.'">'.$body.'</form>'
             ."<script type=\"text/javascript\">function ChangeVal(id,v){var o=['ม','ข','ล','ป','ส','น'],c={'ม':'blackcolor','ข':'redcolor','ล':'bluecolor','ป':'purplecolor','ส':'yellowcolor','น':'redcolor'};var i=o.indexOf(v);var n=o[(i+1)%o.length];var e=document.getElementById(id);e.value=n;e.className=c[n];}</script>";
     } else {
         [$from, $to] = $view === 'month' ? [date('Y-m-01', strtotime($day)), date('Y-m-t', strtotime($day))] : term_range();
@@ -370,14 +392,14 @@ function rows_task_school_attendance_report()
         $rows = '';
         foreach ($students as $i => $s) {
             $c = array_count_values($att[(int) $s['id']] ?? []);
-            $cells = [$s['number'], h($s['student_id']), ['<span style="float:left;padding-left:10px">'.name_nbsp($s['name']).'</span>', '']];
+            $cells = [$s['number'], h($s['student_id']), ['<span style="float:left;padding-left:10px">'.name_nbsp($s['name']).'</span>', ''], ...task_room_cell($s)];
             foreach (SCHOOL_ATT as $k => $n) {
                 $cells[] = (int) ($c[$k] ?? 0);
             }
             $rows .= zrow($cells, $i);
         }
-        $body = list_table('รายงานการมาโรงเรียน '.($view === 'month' ? 'ประจำเดือน'.TH_MONTHS[(int) date('n', strtotime($day))] : 'รายภาค').' ห้อง '.h(advisor_short()),
-            array_merge(['เลขที่', 'รหัสนร.', 'ชื่อ-นามสกุล'], array_values(SCHOOL_ATT)), $rows);
+        $body = list_table('รายงานการมาโรงเรียน '.($view === 'month' ? 'ประจำเดือน'.TH_MONTHS[(int) date('n', strtotime($day))] : 'รายภาค').' '.h(task_scope_text()),
+            array_merge(['เลขที่', 'รหัสนร.', 'ชื่อ-นามสกุล'], task_room_th(), array_values(SCHOOL_ATT)), $rows);
     }
     $tpl = preg_replace('/<\/form><\/div>\s*$/', '</form>'.saved_msg().$body.'</div>', $tpl);
     $tpl .= "<script type=\"text/javascript\">function submit_daily(){document.forms.list.submit();}function select_view(v){document.forms.list.submit();}</script>";
@@ -387,12 +409,14 @@ function rows_task_school_attendance_report()
 function act_task_school_attendance_report_SaveSchool(): void
 {
     $day = be_date_to_iso(iso_to_be((string) ($_GET['day'] ?? date('Y-m-d'))));
-    $ids = array_map(fn($s) => (int) $s['id'], advisor_students());
+    $ids = task_students_by_id();
+    $new = [];
     foreach ((array) ($_POST['att'] ?? []) as $sid => $v) {
-        if (in_array((int) $sid, $ids, true)) {
-            md_set('satt', (int) $sid, $day, '', isset(SCHOOL_ATT[$v]) ? $v : null);
+        if (isset($ids[(int) $sid])) {
+            $new[(int) $sid] = isset(SCHOOL_ATT[$v]) ? $v : null;
         }
     }
+    md_set_many('satt', $day, $new, md_map('satt', $day));
     redirect('?module=task&option=school_attendance_report&day='.$day.'&msg=saved');
 }
 
@@ -421,7 +445,7 @@ function rows_task_absent_school_attention()
     $status = (string) ($_POST['absent_status'] ?? 'all');
     $freq = (string) ($_POST['absent_freq'] ?? '3');
     $codes = ['all' => ['ข', 'ส', 'น'], 'absent' => ['ข'], 'late' => ['ส'], 'escape' => ['น']];
-    $students = advisor_students();
+    $students = task_students();
     [$from, $to] = term_range();
     $att = school_att(array_map(fn($s) => (int) $s['id'], $students), $from, $to);
     $rows = '';
@@ -444,13 +468,13 @@ function rows_task_absent_school_attention()
             $hit = count($days) >= 10;
         }
         if ($hit) {
-            $rows .= zrow([++$i, $s['number'], h($s['student_id']), name_nbsp($s['name']), [count($days).' วัน', ' align="center"'], h(implode(', ', array_map(fn($d) => th_date($d, ' '), array_slice($days, -5))))], $i);
+            $rows .= zrow([++$i, $s['number'], h($s['student_id']), name_nbsp($s['name']), ...task_room_cell($s), ...[[count($days).' วัน', ' align="center"'], h(implode(', ', array_map(fn($d) => th_date($d, ' '), array_slice($days, -5))))]], $i);
         }
     }
     $sel = '<table border="0" cellspacing="0" cellpadding="0"><tr><td>'.sel('absent_status', ['all' => 'ขาดรวม (ขาด/สาย/หนี)', 'absent' => 'ขาด', 'late' => 'สาย', 'escape' => 'หนี'], $status, 'onchange="this.form.submit()"')
         .'</td><td style="padding-left:5px">'.sel('absent_freq', ['3' => '3 วันติดต่อกัน', '5' => '5 วันในรอบเดือน', '10' => '10 วันขึ้นไป'], $freq, 'onchange="this.form.submit()"').'</td></tr></table>';
     return sub_page('task_absent_school_attention', '<form method="post" style="width:983px;margin:0 auto 10px;text-align:left"><span class="search">'.$sel.'</span><div style="clear:both"></div></form>'
-        .list_table('รายชื่อนักเรียนในที่ปรึกษาขาดเรียน ห้อง '.h(advisor_short()), ['#', 'เลขที่', 'รหัสนร.', 'ชื่อ-นามสกุล', ['จำนวน', ' style="text-align:center"'], 'วันที่ล่าสุด'], $rows));
+        .list_table('รายชื่อนักเรียนในที่ปรึกษาขาดเรียน '.h(task_scope_text()), ['#', 'เลขที่', 'รหัสนร.', 'ชื่อ-นามสกุล', ...task_room_th(), ...[['จำนวน', ' style="text-align:center"'], 'วันที่ล่าสุด']], $rows));
 }
 
 /** สถิติการเข้าเรียนรายวิชาของนักเรียน [student][course] => [counts] */
@@ -485,7 +509,7 @@ function rows_task_period_attendance_report()
         'month' => [date('Y-m-01'), date('Y-m-t')],
         default => term_range(),
     };
-    $students = advisor_students();
+    $students = task_students();
     $att = subject_att(array_map(fn($s) => (int) $s['id'], $students), $from, $to);
     $rows = '';
     foreach ($students as $i => $s) {
@@ -495,7 +519,7 @@ function rows_task_period_attendance_report()
                 $sum[$st] = ($sum[$st] ?? 0) + $n;
             }
         }
-        $cells = [$s['number'], h($s['student_id']), name_nbsp($s['name'])];
+        $cells = [$s['number'], h($s['student_id']), name_nbsp($s['name']), ...task_room_cell($s)];
         foreach (ABSENT_STATUSES as $k => $n) {
             $cells[] = [(int) ($sum[$k] ?? 0), ' align="center"'.(($sum[$k] ?? 0) ? ' style="color:#FF0000"' : '')];
         }
@@ -506,13 +530,13 @@ function rows_task_period_attendance_report()
         .'</td><td style="padding-left:5px"><input type="text" name="start_date" class="general radius" style="width:90px;height:19px" placeholder="วว/ดด/ปปปป" value="'.iso_to_be($from).'"/></td>'
         .'<td style="padding-left:5px"><input type="text" name="end_date" class="general radius" style="width:90px;height:19px" placeholder="วว/ดด/ปปปป" value="'.iso_to_be($to).'"/></td>'
         .'<td style="padding-left:5px"><input type="submit" value="ค้นหา" class="general radius" style="height:25px"/></td></tr></table></span><div style="clear:both"></div></form>';
-    return sub_page('task_period_attendance_report', $f.list_table('รายงานนักเรียนขาดเรียนรายคาบ ห้อง '.h(advisor_short()).' ('.th_date($from, ' ').' - '.th_date($to, ' ').')',
-        array_merge(['เลขที่', 'รหัสนร.', 'ชื่อ-นามสกุล'], array_values(ABSENT_STATUSES)), $rows));
+    return sub_page('task_period_attendance_report', $f.list_table('รายงานนักเรียนขาดเรียนรายคาบ '.h(task_scope_text()).' ('.th_date($from, ' ').' - '.th_date($to, ' ').')',
+        array_merge(['เลขที่', 'รหัสนร.', 'ชื่อ-นามสกุล'], task_room_th(), array_values(ABSENT_STATUSES)), $rows));
 }
 
 function rows_task_absent_adviser_notice()
 {
-    $students = advisor_students();
+    $students = task_students();
     $att = subject_att(array_map(fn($s) => (int) $s['id'], $students));
     $courses = courses_by_id(array_merge([], ...array_map('array_keys', array_values($att))));
     $rows = '';
@@ -524,18 +548,18 @@ function rows_task_absent_adviser_notice()
                 continue;
             }
             $total = array_sum($c);
-            $rows .= zrow([++$i, $s['number'], name_nbsp($s['name']), h(($courses[$cid]['course_code'] ?? '').' '.($courses[$cid]['course_name'] ?? '')), h($courses[$cid]['teacher'] ?? ''),
-                [$abs, ' align="center" style="color:#FF0000"'], [$total, ' align="center"'], [number_format($abs * 100 / max(1, $total), 2), ' align="center"']], $i);
+            $rows .= zrow([++$i, $s['number'], name_nbsp($s['name']), ...task_room_cell($s), ...[h(($courses[$cid]['course_code'] ?? '').' '.($courses[$cid]['course_name'] ?? '')), h($courses[$cid]['teacher'] ?? ''),
+                [$abs, ' align="center" style="color:#FF0000"'], [$total, ' align="center"'], [number_format($abs * 100 / max(1, $total), 2), ' align="center"']]], $i);
         }
     }
-    return sub_page('task_absent_adviser_notice', list_table('รายชื่อนักเรียนในที่ปรึกษาขาดเรียน ห้อง '.h(advisor_short()),
-        ['#', 'เลขที่', 'ชื่อ-นามสกุล', 'รายวิชา', 'ครูผู้สอน', ['ขาด/หนี (คาบ)', ' style="text-align:center"'], ['บันทึกแล้ว', ' style="text-align:center"'], ['ร้อยละ', ' style="text-align:center"']], $rows));
+    return sub_page('task_absent_adviser_notice', list_table('รายชื่อนักเรียนในที่ปรึกษาขาดเรียน '.h(task_scope_text()),
+        ['#', 'เลขที่', 'ชื่อ-นามสกุล', ...task_room_th(), 'รายวิชา', 'ครูผู้สอน', ['ขาด/หนี (คาบ)', ' style="text-align:center"'], ['บันทึกแล้ว', ' style="text-align:center"'], ['ร้อยละ', ' style="text-align:center"']], $rows));
 }
 
 function rows_task_absent_teacher_notice()
 {
     $min = (int) ($_POST['absent_persent'] ?? $_GET['p'] ?? 5);
-    $courses = my_courses();
+    $courses = task_courses();
     $cids = array_map(fn($c) => (int) $c['id'], $courses);
     $rows = '';
     $i = 0;
@@ -548,9 +572,13 @@ function rows_task_absent_teacher_notice()
         $data = q('SELECT A.`course_id`, A.`student_id`, A.`room`, S.`student_id` code, U.`name`, COUNT(*) total, SUM(A.`status` IN (\'absent\',\'skip\')) abs FROM {attendance} A'
             .' JOIN {student} S ON S.`id`=A.`student_id` JOIN {user} U ON U.`id`=A.`student_id` WHERE A.`course_id` IN ('.implode(',', $cids).')'
             .' GROUP BY A.`course_id`, A.`student_id`, A.`room`, S.`student_id`, U.`name` HAVING abs*100 > total*? ORDER BY A.`course_id`, A.`room`, S.`student_id`', [$min]);
+        $notes = [];
+        foreach (md_rows('follow') as $x) {
+            $notes[$x['r1'].'_'.$x['r2']] = (string) $x['value'];
+        }
         foreach ($data as $r) {
             $c = $by[(int) $r['course_id']];
-            $note = (string) md_get('follow', $r['student_id'], $r['course_id']);
+            $note = $notes[$r['student_id'].'_'.$r['course_id']] ?? '';
             $rows .= zrow([++$i, h($c['course_code'].' '.$c['course_name']), h(class_room_short($c['class'], $r['room'])), h($r['code']), name_nbsp($r['name']),
                 [(int) $r['abs'].'/'.(int) $r['total'], ' align="center"'], [number_format($r['abs'] * 100 / max(1, $r['total']), 2), ' align="center" style="color:#FF0000"'],
                 '<input type="text" name="note['.(int) $r['student_id'].'_'.(int) $r['course_id'].']" value="'.h($note).'" class="general radius" style="width:220px;height:19px" placeholder="บันทึกการติดตาม"/>'], $i);
@@ -561,19 +589,24 @@ function rows_task_absent_teacher_notice()
         .'</span><div style="clear:both"></div></form>';
     $list = list_table('รายชื่อนักเรียนขาดเรียน ขาดเรียน > '.$min.'%', ['#', 'รายวิชา', 'ห้อง', 'รหัสนร.', 'ชื่อ-นามสกุล', ['ขาด/บันทึก', ' style="text-align:center"'], ['ร้อยละ', ' style="text-align:center"'], 'บันทึกติดตาม'], $rows, '',
         $rows ? '<a href="javascript:void(0);" onclick="document.forms.follow.submit();" id="pinkgreenbtns"><img src="../icon_tools/vec_add_white.png" border="0" height="16"/> บันทึกการติดตาม</a>' : '');
-    return sub_page('task_absent_teacher_notice', saved_msg().$f.'<form name="follow" method="post" action="?module=task&option=absent_teacher_notice&func=SaveFollow&p='.$min.'">'.$list.'</form>');
+    return sub_page('task_absent_teacher_notice', saved_msg().$f.'<form name="follow" method="post" data-pack="1" action="?module=task&option=absent_teacher_notice&func=SaveFollow&p='.$min.'">'.$list.'</form>');
 }
 
 function act_task_absent_teacher_notice_SaveFollow(): void
 {
     $mine = [];
-    foreach (my_courses() as $c) {
+    foreach (is_school_admin() ? my_courses(true) : my_courses() as $c) {
         $mine[(int) $c['id']] = true;
+    }
+    $old = [];
+    foreach (md_rows('follow') as $x) {
+        $old[$x['r1'].'_'.$x['r2']] = (string) $x['value'];
     }
     foreach ((array) ($_POST['note'] ?? []) as $k => $v) {
         [$sid, $cid] = array_map('intval', explode('_', (string) $k) + [0, 0]);
-        if (isset($mine[$cid])) {
-            md_set('follow', $sid, $cid, '', mb_substr(trim((string) $v), 0, 500));
+        $v = mb_substr(trim((string) $v), 0, 500);
+        if (isset($mine[$cid]) && $v !== ($old[$sid.'_'.$cid] ?? '')) { // บันทึกเฉพาะที่เปลี่ยน
+            md_set('follow', $sid, $cid, '', $v);
         }
     }
     redirect('?module=task&option=absent_teacher_notice&p='.(int) ($_GET['p'] ?? 5).'&msg=saved');
@@ -616,16 +649,17 @@ function grade_counts(array $courseIds): array
 
 function rows_task_ask_measurement()
 {
-    $courses = my_courses();
+    $courses = task_courses();
     $gc = grade_counts(array_map(fn($c) => (int) $c['id'], $courses));
+    $asks = md_map('ask', '');
     $rows = '';
     foreach ($courses as $i => $c) {
         $g = $gc[(int) $c['id']] ?? [];
-        $cells = [$i + 1, ['<span style="white-space:nowrap">'.h($c['course_code'].' '.$c['course_name']).'</span>', ''], [array_sum($g), ' align="center"']];
+        $cells = [$i + 1, ['<span style="white-space:nowrap">'.h($c['course_code'].' '.$c['course_name']).'</span>'.task_teacher_note($c), ''], [array_sum($g), ' align="center"']];
         foreach (GRADE_COLS as $k) {
             $cells[] = [(int) ($g[$k] ?? 0), ' align="center"'];
         }
-        $st = md_get('ask', $c['id']);
+        $st = $asks[(int) $c['id']] ?? null;
         $cells[] = [$st ? '<span style="color:#00AA00">ส่งขออนุมัติแล้ว '.h($st).'</span>' : btn('ขออนุมัติ', '?module=task&option=ask_measurement&func=Ask&SubjectNum='.(int) $c['id'], 'up'), ' align="center"'];
         $rows .= tr($cells);
     }
@@ -643,14 +677,15 @@ function act_task_ask_measurement_Ask(): void
 
 function rows_task_design_measurement()
 {
-    $courses = my_courses();
+    $courses = task_courses();
     $rooms = course_rooms($courses);
+    $units = array_count_values(array_column(md_rows('dunit'), 'r1'));
     $rows = '';
     $i = 0;
     foreach ($courses as $c) {
-        $nu = count(d_units($c));
+        $nu = $units[dkey($c)] ?? 0;
         $st = $nu ? '<span style="color:#00AA00">ออกแบบแล้ว '.$nu.' หน่วย</span>' : '';
-        $rows .= tr([++$i, h($c['course_code']), ['<span style="white-space:nowrap">'.h($c['course_name']).'</span>', ''], COURSE_TYPES[(int) $c['type']] ?? '', h(SARA_BY_PREFIX[mb_substr($c['course_code'], 0, 1)] ?? ''),
+        $rows .= tr([++$i, h($c['course_code']), ['<span style="white-space:nowrap">'.h($c['course_name']).'</span>'.task_teacher_note($c), ''], COURSE_TYPES[(int) $c['type']] ?? '', h(SARA_BY_PREFIX[mb_substr($c['course_code'], 0, 1)] ?? ''),
             [(int) $c['period'], ' align="center"'], [array_sum($rooms[(int) $c['id']] ?? []), ' align="center"'], h(class_short($c['class'])),
             h(implode(', ', array_map(fn($r) => class_room_short($c['class'], $r), array_keys($rooms[(int) $c['id']] ?? [])))), $st,
             [icon_link('?module=task&option=design_measurement&func=DesignMeasurement&SubjectNum='.(int) $c['id'], 'ออกแบบและรายงานผลการเรียน', 'pencil'), ' align="center"']]);
@@ -691,7 +726,10 @@ function record_status_cell(array $st): string
 function rows_task_study_record()
 {
     auto_enroll(); // ลงทะเบียนอัตโนมัติ (รายวิชา/กิจกรรมตามระดับชั้น)
-    $all = my_courses();
+    $all = task_courses();
+    $scope = task_scope('course');
+    md_preload('approved');
+    md_preload('ask');
     $ids = array_map(fn($c) => (int) $c['id'], $all);
     $done = [];
     foreach ($ids ? q('SELECT `course_id`,`room`,SUM(`grade` IS NOT NULL AND `grade`<>\'\') d FROM {grade} WHERE `course_id` IN ('.implode(',', $ids).') GROUP BY `course_id`,`room`') : [] as $r) {
@@ -714,7 +752,7 @@ function rows_task_study_record()
         $first = true;
         foreach (($rooms[(int) $c['id']] ?? [0 => 0]) as $room => $n) {
             $st = record_status($c, (int) $room, $done, (int) $n);
-            $o .= tr([++$i, [$first ? h($c['course_code'].' '.$c['course_name']) : '', ' style="white-space:nowrap"'], [$first ? (COURSE_TYPES[(int) $c['type']] ?? '') : '', ' align="center"'],
+            $o .= tr([++$i, [$first ? h($c['course_code'].' '.$c['course_name']).task_teacher_note($c) : '', ' style="white-space:nowrap"'], [$first ? (COURSE_TYPES[(int) $c['type']] ?? '') : '', ' align="center"'],
                 h(class_room_short($c['class'], $room)), [$n, ' align="center"'], [record_status_cell($st), ' style="white-space:nowrap"'],
                 $st[0] === 'wait' ? $cb('subjectconfirm', $c['id'].'-'.$room) : '', $st[0] === 'ask' ? $cb('subjectcancel', $c['id'].'-'.$room) : '', $edit($c, (int) $room)]);
             $first = false;
@@ -723,7 +761,7 @@ function rows_task_study_record()
     // รายวิชาของนักเรียนห้องที่เป็นครูประจำชั้น (ครูประจำชั้นบันทึกคะแนนได้ทุกวิชา)
     $hrRoom = my_advisor_room();
     $hrRows = '';
-    foreach (advisor_subjects() as $c) {
+    foreach (is_int($scope) ? [] : advisor_subjects() as $c) { // ทั้งโรงเรียน: มีอยู่ในรายการแล้ว
         if (in_array((int) $c['id'], $ids, true)) {
             continue;
         }
@@ -744,12 +782,12 @@ function rows_task_study_record()
         $n = array_sum($rs);
         $d = array_sum($done[(int) $c['id']] ?? []);
         $st = md_get('approved', (int) $c['id']) !== null ? ['ok', $d, $n] : (md_get('ask', (int) $c['id']) !== null ? ['ask', $d, $n] : [$n && $d >= $n ? 'wait' : 'not', $d, $n]);
-        $actRows[] = [$c, [h($c['course_code']), h($c['course_name']), h(implode(', ', array_map(fn($r) => class_room_short($c['class'], $r), array_keys($rs)))), [$n, ' align="center"'],
+        $actRows[] = [$c, [h($c['course_code']), h($c['course_name']).task_teacher_note($c), h(implode(', ', array_map(fn($r) => class_room_short($c['class'], $r), array_keys($rs)))), [$n, ' align="center"'],
             [record_status_cell($st), ' style="white-space:nowrap"'], $st[0] === 'wait' ? $cb('subjectconfirm', $c['id'].'-0') : '', $st[0] === 'ask' ? $cb('subjectcancel', $c['id'].'-0') : '', $actEdit($c, 0)]];
     }
     // กิจกรรมที่ลงทะเบียนให้ห้องที่เป็นครูประจำชั้น (ครูประจำชั้นบันทึกผล)
     $myRoom = my_advisor_room();
-    foreach (advisor_activities() as $c) {
+    foreach (is_int($scope) ? [] : advisor_activities() as $c) {
         if (in_array((int) $c['id'], $ids, true)) {
             continue;
         }
@@ -827,7 +865,7 @@ function visible_rooms(): array
 function rows_task_report_record_byroom()
 {
     $rows = '';
-    foreach (visible_rooms() as $i => [$cid, $rid]) {
+    foreach (task_rooms() as $i => [$cid, $rid]) {
         $q = '&ClassNum='.$cid.'&RoomNum='.$rid;
         $rows .= tr([$i + 1, h($cid ? cat('class', $cid).'/'.preg_replace('/^\d+\//', '', room_short($rid)) : room_short($rid)),
             [icon_link('?module=task&option=report_record_byroom&func=Export'.$q, 'ส่งออกคะแนนเป็นไฟล์ excel', 'attach'), ' align="center"'],
@@ -926,9 +964,10 @@ function act_task_report_record_byroom_Export(): void
 
 function rows_task_report_pp5()
 {
-    return course_room_rows(7, function ($c, $room, $n, $i, $first) {
+    $asks = md_map('ask', '');
+    return course_room_rows(7, function ($c, $room, $n, $i, $first) use ($asks) {
         return [$i, [$first ? h($c['course_code'].' '.$c['course_name']) : '', ' style="white-space:nowrap"'], [$first ? (COURSE_TYPES[(int) $c['type']] ?? '') : '', ' align="center"'],
-            h(class_room_short($c['class'], $room)), [$n, ' align="center"'], md_get('ask', $c['id']) ? 'ขออนุมัติแล้ว' : 'รอขออนุมัติ',
+            h(class_room_short($c['class'], $room)), [$n, ' align="center"'], !empty($asks[(int) $c['id']]) ? 'ขออนุมัติแล้ว' : 'รอขออนุมัติ',
             [icon_link('?module=task&option=report_pp5&func=Print&SubjectNum='.(int) $c['id'].'&RoomNum='.$room, 'พิมพ์ ปพ.5', 'print'), ' align="center"']];
     });
 }
@@ -956,16 +995,16 @@ function act_task_report_pp5_Print(): void
 
 /* ================================================================ ปพ.6 */
 
-function student_row_cells(array $s): array
+function student_row_cells(array $s, bool $room = false): array
 {
     [$pre, $first, $last] = split_name($s['name']);
-    return [$s['number'], h($s['student_id']), h($pre.$first), h($last), (int) $s['active'] ? 'ศึกษาอยู่' : 'พ้นสภาพ'];
+    return [$s['number'], h($s['student_id']), h($pre.$first), h($last), ...($room ? task_room_cell($s) : []), ...[(int) $s['active'] ? 'ศึกษาอยู่' : 'พ้นสภาพ']];
 }
 
 /** ผู้ดูแล / วิชาการ: นักเรียนทั้งโรงเรียนของปีการศึกษาที่เลือกดู เรียงตามเลขประจำตัว ($cid = เฉพาะระดับชั้น, 0 = ทุกชั้น) */
 function school_students(int $cid = 0): array
 {
-    $all = q('SELECT S.*, U.`name`, U.`active` FROM {student} S JOIN {user} U ON U.`id`=S.`id` ORDER BY LENGTH(S.`student_id`), S.`student_id`');
+    $all = q('SELECT S.*, U.`name`, U.`phone`, U.`username`, U.`active`, U.`sex` FROM {student} S JOIN {user} U ON U.`id`=S.`id` ORDER BY LENGTH(S.`student_id`), S.`student_id`');
     $y = term()[0];
     $past = $y < cur_term()[0] ? year_rooms($y) : null;
     $o = [];
@@ -988,23 +1027,12 @@ function school_students(int $cid = 0): array
 function rows_task_report_pp6()
 {
     $rows = '';
-    $admin = is_school_admin();
-    $cid = (int) ($_GET['c'] ?? 0);
-    foreach ($admin ? school_students($cid) : advisor_students() as $s) {
+    foreach (task_students() as $s) {
         $cells = student_row_cells($s);
-        $cells[] = h($admin ? class_room_full((int) $s['class'], (int) $s['room']) : advisor_short());
+        $cells[] = h(task_wide() ? class_room_full((int) $s['class'], (int) $s['room']) : advisor_short());
         // ปุ่มแบบระบบเดิม: สีส้มอมชมพู ไอคอนแว่นขยาย "พิมพ์ ปพ.6" (ชี้แล้วเป็นสีเขียว)
         $cells[] = ['<a href="?module=task&amp;option=report_pp6&amp;func=Print&amp;StudentId='.pp6_sid_url($s).'" id="pinkgreenbtns" style="display:inline-block;white-space:nowrap;padding:3px 7px"><i class="fa fa-search" style="font-size:13px"></i> พิมพ์ ปพ.6</a>', ' align="center"'];
         $rows .= tr($cells);
-    }
-    if ($admin) {
-        // ผู้ดูแล / วิชาการ: ทั้งโรงเรียน เลือกระดับชั้นได้ (ครูประจำชั้นเห็นเฉพาะห้องของตนเหมือนเดิม)
-        $pick = sel('c', ['' => 'ทุกระดับชั้น'] + cats('class'), $cid ?: '', 'class="general radius searchborder" style="height:25px;width:150px" onchange="location.href=\'?module=task&option=report_pp6&c=\'+this.value"');
-        return ['TBODY0' => $rows, '__REPLACE__' => [
-            '<td><select id="columns"' => '<td style="padding-right:5px">'.$pick.'</td> <td><select id="columns"',
-            'รายชื่อนักเรียนประจำชั้น {{ADVSHORT}}' => 'รายชื่อนักเรียน'.($cid ? ' '.h(cat('class', $cid)) : 'ทั้งโรงเรียน'),
-            'รายชื่อนักเรียนประจำชั้น' => 'รายชื่อนักเรียนทั้งโรงเรียน',
-        ]];
     }
     return $rows;
 }
@@ -1012,8 +1040,8 @@ function rows_task_report_pp6()
 function rows_task_info_pp6()
 {
     $rows = '';
-    foreach (advisor_students() as $s) {
-        $cells = student_row_cells($s);
+    foreach (task_students() as $s) {
+        $cells = student_row_cells($s, true);
         $cells[] = [icon_link('?module=task&option=info_pp6&func=Edit&StudentId='.pp6_sid_url($s), 'บันทึกการเจริญเติบโตและความเห็น', 'pencil'), ' align="center"'];
         $rows .= tr($cells);
     }
@@ -1022,12 +1050,7 @@ function rows_task_info_pp6()
 
 function advisor_student(int $id): ?array
 {
-    foreach (advisor_students() as $s) {
-        if ((int) $s['id'] === $id) {
-            return $s;
-        }
-    }
-    return null;
+    return task_students_by_id()[$id] ?? null; // ครูประจำชั้น: ห้องของตน, ผู้ดูแล: ทั้งโรงเรียน
 }
 
 /* ================================================================ แบบประเมิน (คุณลักษณะ / อ่านคิดเขียน / สมรรถนะ) */
@@ -1068,7 +1091,7 @@ function score_room_rows(string $kind): string
 {
     $set = SCORE_SETS[$kind];
     $rows = '';
-    foreach (visible_rooms() as $i => [$cid, $rid]) {
+    foreach (task_rooms() as $i => [$cid, $rid]) {
         $rows .= tr([$i + 1, h($cid ? cat('class', $cid).'/'.preg_replace('/^\d+\//', '', room_short($rid)) : room_short($rid)), yt(),
             [icon_link('?module=task&option='.$set['option'].'&func=Record&ClassNum='.$cid.'&RoomNum='.$rid, 'บันทึก'.$set['title'], 'pencil'), ' align="center" width="60"']]);
     }
@@ -1154,7 +1177,7 @@ function act_task_capacity_evaluate_prathom_SaveScore(): void { score_save('capp
 function score_summary_rows(string $kind, bool $sex): string
 {
     $rows = '';
-    foreach (visible_rooms() as $i => [$cid, $rid]) {
+    foreach (task_rooms() as $i => [$cid, $rid]) {
         $st = q('SELECT S.`id`, U.`sex` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE S.`class`=? AND S.`room`=?', [$cid, $rid]);
         $sc = scores_of($kind, array_map(fn($s) => (int) $s['id'], $st));
         $lv = array_fill_keys(array_values(LEVELS), 0);
@@ -1180,7 +1203,7 @@ function rows_task_report_skill() { return score_summary_rows('skill', false); }
 function rows_task_capacity_summary()
 {
     $rows = '';
-    foreach (visible_rooms() as $i => [$cid, $rid]) {
+    foreach (task_rooms() as $i => [$cid, $rid]) {
         $st = q('SELECT `id` FROM {student} WHERE `class`=? AND `room`=?', [$cid, $rid]);
         $ids = array_map(fn($s) => (int) $s['id'], $st);
         $lv = array_fill_keys(array_values(LEVELS), 0);
@@ -1196,38 +1219,43 @@ function rows_task_capacity_summary()
 
 function rows_task_capacity_assign_friend()
 {
-    $students = advisor_students();
-    $names = [0 => '- เลือกเพื่อน -'];
+    $students = task_students();
+    $by = array_column($students, null, 'id');
+    $rooms = [];
     foreach ($students as $s) {
-        $names[(int) $s['id']] = $s['number'].'. '.$s['name'];
+        $rooms[(int) $s['class'].'-'.(int) $s['room']][] = $s;
     }
-    $friends = [];
-    foreach (md_rows('friend', array_keys($names), yt()) as $r) {
-        $friends[(int) $r['r1']] = (int) $r['value'];
+    $list = [];
+    foreach ($rooms as $k => $rs) { // รายชื่อเพื่อนในห้องเดียวกัน เรียงตามเลขที่
+        usort($rs, fn($a, $b) => (int) $a['number'] <=> (int) $b['number']);
+        $list[$k] = array_map(fn($s) => [(int) $s['id'], $s['number'].'. '.$s['name']], $rs);
     }
+    $friends = md_map('friend', yt());
     $rows = '';
     foreach ($students as $s) {
-        $f = $friends[(int) $s['id']] ?? 0;
-        $fs = null;
-        foreach ($students as $x) {
-            if ((int) $x['id'] === $f) {
-                $fs = $x;
-            }
-        }
-        $rows .= tr([$s['number'], h($s['student_id']), name_nbsp($s['name']), h($fs['student_id'] ?? ''), sel('friend['.(int) $s['id'].']', $names, $f, 'style="width:250px;height:22px"')]);
+        $f = (int) ($friends[(int) $s['id']] ?? 0);
+        $fs = $by[$f] ?? null;
+        // ตัวเลือกในรายการเติมด้วยสคริปต์ (หน้าเบา แม้แสดงทั้งโรงเรียน)
+        $rows .= tr([$s['number'], h($s['student_id']), name_nbsp($s['name']), ...task_room_cell($s), ...[h($fs['student_id'] ?? ''),
+            sel('friend['.(int) $s['id'].']', [0 => '- เลือกเพื่อน -'] + ($fs ? [$f => $fs['number'].'. '.$fs['name']] : []), $f, 'data-room="'.(int) $s['class'].'-'.(int) $s['room'].'" data-id="'.(int) $s['id'].'" style="width:250px;height:22px"')]]);
     }
+    $js = '<script type="text/javascript">(function(){var R='.json_encode($list, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP).';var L=document.querySelectorAll("select[data-room]");for(var i=0;i<L.length;i++){var s=L[i],v=s.value,a=R[s.getAttribute("data-room")]||[],me=s.getAttribute("data-id");s.length=1;for(var k=0;k<a.length;k++){if(String(a[k][0])===me)continue;var on=String(a[k][0])===v;s.add(new Option(a[k][1],a[k][0],on,on));}}})();</script>';
     $btn = '<div style="width:983px;margin:6px auto;text-align:right"><a href="javascript:void(0);" onclick="document.forms.list.action=\'?module=task&option=capacity_assign_friend&func=SaveFriend\';document.forms.list.submit();" id="pinkgreenbtns"><img src="../icon_tools/vec_add_white.png" border="0" height="16"/> บันทึกเพื่อนประเมิน</a></div>';
-    return ['TBODY0' => $rows, '__APPEND__' => saved_msg().$btn];
+    return ['TBODY0' => $rows, '__APPEND__' => $js.saved_msg().$btn];
 }
 
 function act_task_capacity_assign_friend_SaveFriend(): void
 {
-    $ids = array_map(fn($s) => (int) $s['id'], advisor_students());
+    $ids = task_students_by_id();
+    $new = [];
     foreach ((array) ($_POST['friend'] ?? []) as $sid => $f) {
-        if (in_array((int) $sid, $ids, true)) {
-            md_set('friend', (int) $sid, yt(), '', in_array((int) $f, $ids, true) && (int) $f !== (int) $sid ? (string) (int) $f : null);
+        $a = $ids[(int) $sid] ?? null;
+        $b = $ids[(int) $f] ?? null;
+        if ($a) { // เพื่อนต้องอยู่ห้องเดียวกัน
+            $new[(int) $sid] = $b && (int) $f !== (int) $sid && (int) $a['class'] === (int) $b['class'] && (int) $a['room'] === (int) $b['room'] ? (string) (int) $f : null;
         }
     }
+    md_set_many('friend', yt(), $new, md_map('friend', yt()));
     redirect('?module=task&option=capacity_assign_friend&msg=saved');
 }
 
@@ -1235,22 +1263,16 @@ function act_task_capacity_assign_friend_SaveFriend(): void
 
 function questionnaire_status(string $kind): array
 {
-    $students = advisor_students();
-    $allow = [];
-    foreach (md_rows($kind.'_allow', array_map(fn($s) => (int) $s['id'], $students), yt()) as $r) {
-        $allow[(int) $r['r1']] = $r['value'];
-    }
-    $done = [];
-    foreach (md_rows($kind, array_map(fn($s) => (int) $s['id'], $students), yt()) as $r) {
-        $done[(int) $r['r1']] = true;
-    }
+    $students = task_students();
+    $allow = md_map($kind.'_allow', yt());
+    $done = md_map($kind, yt());
     $rows = '';
     foreach ($students as $s) {
         [$pre, $first, $last] = split_name($s['name']);
         $id = (int) $s['id'];
         $a = ($allow[$id] ?? '0') === '1';
-        $rows .= tr([$s['number'], h($s['student_id']), h($pre.$first), h($last), isset($done[$id]) ? 'ทำแบบสอบถามแล้ว' : 'ยังไม่ทำแบบสอบถาม',
-            ['<input type="radio" name="allow['.$id.']" value="1"'.($a ? ' checked' : '').'/>', ' align="center"'], ['<input type="radio" name="allow['.$id.']" value="0"'.(!$a ? ' checked' : '').'/>', ' align="center"']]);
+        $rows .= tr([$s['number'], h($s['student_id']), h($pre.$first), h($last), ...task_room_cell($s), ...[isset($done[$id]) ? 'ทำแบบสอบถามแล้ว' : 'ยังไม่ทำแบบสอบถาม',
+            ['<input type="radio" name="allow['.$id.']" value="1"'.($a ? ' checked' : '').'/>', ' align="center"'], ['<input type="radio" name="allow['.$id.']" value="0"'.(!$a ? ' checked' : '').'/>', ' align="center"']]]);
     }
     $opt = $kind === 'grasha' ? 'grasha_status' : 'kolb_status';
     $btn = '<div style="width:983px;margin:6px auto;text-align:right"><a href="javascript:void(0);" onclick="document.forms.list.action=\'?module=task&option='.$opt.'&func=SaveAllow\';document.forms.list.submit();" id="pinkgreenbtns"><img src="../icon_tools/vec_add_white.png" border="0" height="16"/> บันทึกสิทธิ์การแก้ไข</a></div>';
@@ -1259,12 +1281,14 @@ function questionnaire_status(string $kind): array
 
 function questionnaire_allow(string $kind): void
 {
-    $ids = array_map(fn($s) => (int) $s['id'], advisor_students());
+    $ids = task_students_by_id();
+    $new = [];
     foreach ((array) ($_POST['allow'] ?? []) as $sid => $v) {
-        if (in_array((int) $sid, $ids, true)) {
-            md_set($kind.'_allow', (int) $sid, yt(), '', $v === '1' ? '1' : null);
+        if (isset($ids[(int) $sid])) {
+            $new[(int) $sid] = $v === '1' ? '1' : null;
         }
     }
+    md_set_many($kind.'_allow', yt(), $new, md_map($kind.'_allow', yt()));
     redirect('?module=task&option='.($kind === 'grasha' ? 'grasha_status' : 'kolb_status').'&msg=saved');
 }
 
@@ -1275,11 +1299,17 @@ function act_task_kolb_status_SaveAllow(): void { questionnaire_allow('kolb'); }
 
 function questionnaire_report(string $kind): string
 {
-    return course_room_rows(6, function ($c, $room, $n, $i, $first) use ($kind) {
-        $ids = array_map(fn($r) => (int) $r['student_id'], q('SELECT `student_id` FROM {grade} WHERE `course_id`=? AND `room`=?', [(int) $c['id'], $room]));
-        return [$i, [$first ? h($c['course_code'].' '.$c['course_name']) : '', ' style="white-space:nowrap"'], [$first ? (COURSE_TYPES[(int) $c['type']] ?? '') : '', ' align="center"'],
-            h(class_room_short($c['class'], $room)), [$n, ' align="center"'], [count(md_rows($kind, $ids, yt())), ' align="center"']];
-    });
+    // จำนวนนักเรียนที่ทำแบบสอบถามแล้ว รายวิชา-ห้อง (อ่านครั้งเดียว)
+    $done = md_map($kind, yt());
+    $n1 = [];
+    $cids = array_map(fn($c) => (int) $c['id'], task_courses());
+    foreach ($cids && $done ? q('SELECT `course_id`,`room`,`student_id` FROM {grade} WHERE `course_id` IN ('.implode(',', $cids).')') : [] as $r) {
+        if (isset($done[$r['student_id']])) {
+            $n1[(int) $r['course_id']][(int) $r['room']] = ($n1[(int) $r['course_id']][(int) $r['room']] ?? 0) + 1;
+        }
+    }
+    return course_room_rows(6, fn($c, $room, $n, $i, $first) => [$i, [$first ? h($c['course_code'].' '.$c['course_name']) : '', ' style="white-space:nowrap"'], [$first ? (COURSE_TYPES[(int) $c['type']] ?? '') : '', ' align="center"'],
+        h(class_room_short($c['class'], $room)), [$n, ' align="center"'], [$n1[(int) $c['id']][(int) $room] ?? 0, ' align="center"']]);
 }
 
 function rows_task_grasha_report() { return questionnaire_report('grasha'); }
@@ -1287,19 +1317,19 @@ function rows_task_kolb_report() { return questionnaire_report('kolb'); }
 
 function rows_task_report_questionnaire_teacher()
 {
-    return course_room_rows(6, function ($c, $room, $n, $i, $first) {
+    $cnt = array_count_values(array_column(md_rows('teval'), 'r2'));
+    return course_room_rows(6, function ($c, $room, $n, $i, $first) use ($cnt) {
         return [$i, [$first ? h($c['course_code'].' '.$c['course_name']) : '', ' style="white-space:nowrap"'], [$first ? (COURSE_TYPES[(int) $c['type']] ?? '') : '', ' align="center"'],
-            h(class_room_short($c['class'], $room)), [$n, ' align="center"'], [count(md_rows('teval', null, $c['id'].'-'.$room)), ' align="center"']];
+            h(class_room_short($c['class'], $room)), [$n, ' align="center"'], [$cnt[$c['id'].'-'.$room] ?? 0, ' align="center"']];
     });
 }
 
 function rows_task_usability_info()
 {
-    $students = advisor_students();
-    $ids = array_map(fn($s) => (int) $s['id'], $students);
+    $students = task_students();
     $has = [];
     foreach (['grasha', 'kolb', 'char', 'skill', 'sdq'] as $k) {
-        foreach (md_rows($k, $ids, yt()) as $r) {
+        foreach (md_rows($k, null, yt()) as $r) {
             $has[$k][(int) $r['r1']] = true;
         }
     }
@@ -1310,7 +1340,7 @@ function rows_task_usability_info()
         $id = (int) $s['id'];
         $personal = !empty($s['phone']) || !empty($s['student_id']);
         $flags = [$personal, isset($has['grasha'][$id]), isset($has['kolb'][$id]), isset($has['char'][$id]), isset($has['skill'][$id]), isset($has['sdq'][$id])];
-        $rows .= tr(array_merge([$s['number'], h($s['student_id']), h($pre.$first), h($last)], array_map($mark, $flags), [[number_format(count(array_filter($flags)) * 100 / count($flags), 2), ' align="center"']]));
+        $rows .= tr(array_merge([$s['number'], h($s['student_id']), h($pre.$first), h($last), ...task_room_cell($s)], array_map($mark, $flags), [[number_format(count(array_filter($flags)) * 100 / count($flags), 2), ' align="center"']]));
     }
     return $rows;
 }
@@ -1319,12 +1349,12 @@ function rows_task_usability_info()
 
 function rows_task_join_activity()
 {
-    $courses = my_courses();
+    $courses = task_courses();
     $students = [];
     foreach ($courses ? q('SELECT DISTINCT S.`id`, S.`student_id`, U.`name` FROM {grade} G JOIN {student} S ON S.`id`=G.`student_id` JOIN {user} U ON U.`id`=S.`id` WHERE G.`course_id` IN ('.implode(',', array_map(fn($c) => (int) $c['id'], $courses)).') ORDER BY S.`student_id`') : [] as $s) {
         $students[(int) $s['id']] = $s['student_id'].' '.$s['name'];
     }
-    foreach (advisor_students() as $s) {
+    foreach (task_students() as $s) {
         $students[(int) $s['id']] = $s['student_id'].' '.$s['name'];
     }
     $opts = '';

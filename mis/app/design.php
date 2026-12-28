@@ -261,7 +261,7 @@ function rows_task_design_measurement_DesignMeasurement()
     $level = 'ระดับชั้น '.(implode(', ', array_map(fn($r) => class_room_short($c['class'], $r), $rooms)) ?: class_short((int) $c['class']));
     // รายวิชาของครูสำหรับเลือก
     $opts = '';
-    foreach (my_courses() as $x) {
+    foreach (task_courses() as $x) {
         $opts .= '<option value="?module=task&option=design_measurement&func=DesignMeasurement&SubjectNum='.(int) $x['id'].'"'.((int) $x['id'] === $cid ? ' selected' : '').'>'.h($x['course_code'].' - '.$x['course_name']).'</option>';
     }
     $ptCell = function (array $d) use ($strands): array {
@@ -527,7 +527,7 @@ function rows_task_study_record_Record()
     $fin = d_exam($c, 'final');
     $yt = (int) $c['year'].'/'.(int) $c['term'];
     // รายวิชา-ห้องของครู สำหรับเลือกเปลี่ยน
-    $courses = my_courses();
+    $courses = task_courses();
     if (!array_filter($courses, fn($x) => (int) $x['id'] === (int) $c['id'])) {
         $courses[] = $c;
     }

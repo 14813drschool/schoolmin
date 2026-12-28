@@ -708,7 +708,7 @@ function rp_stats(array $vals, float $max): array
 function rp_page(string $title, string $func, array $c, int $room, string $body, string $margin = 'Left = 8 &nbsp; Right = 8 &nbsp; Top = 4 &nbsp; Bottom = 4'): void
 {
     $opts = '';
-    $courses = my_courses();
+    $courses = task_courses();
     if (!array_filter($courses, fn($x) => (int) $x['id'] === (int) $c['id'])) {
         $courses[] = $c;
     }

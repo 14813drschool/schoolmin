@@ -12,7 +12,7 @@ if ($token !== '') {
 mis_auth_cookie('auth_token', '', -3600);
 mis_auth_cookie('refresh_token', '', -3600);
 $back = ($_COOKIE['mis_pay'] ?? '') === '1' ? '/schoolpayment/' : './';   // ออกจากระบบรับชำระเงิน กลับหน้าเข้าสู่ระบบการเงิน
-foreach (['mis_term', 'mis_teacher_view', 'mis_adv_room', 'mis_pay'] as $c) {
+foreach (['mis_term', 'mis_teacher_view', 'mis_adv_room', 'mis_task_c', 'mis_pay'] as $c) {
     setcookie($c, '', ['expires' => time() - 3600, 'path' => '/mis/']);
 }
 // ล้างกล่องเมนูที่เปิดค้างไว้ (sessionStorage) แล้วกลับหน้าเข้าสู่ระบบ

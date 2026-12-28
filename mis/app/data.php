@@ -49,7 +49,7 @@ function class_short($class): string
 
 function photo_img($id, int $w = 45): string
 {
-    return '<img src="'.h(avatar_url((int) $id)).'" border="0" style="width:'.$w.'px"/>';
+    return '<img src="'.h(avatar_url((int) $id)).'" border="0" loading="lazy" style="width:'.$w.'px"/>';
 }
 
 function icon_link(string $href, string $title, string $icon): string
@@ -135,7 +135,7 @@ const GROUP_TITLES = [1 => 'หมวดวิชาบังคับ', 2 => '�
 /** แถวรายวิชา×ห้อง จัดกลุ่มตามหมวด ใช้กับหลายหน้า */
 function course_room_rows(int $cols, callable $cells): string
 {
-    $courses = my_courses();
+    $courses = task_courses();
     $rooms = course_rooms($courses);
     $o = '';
     $group = null;
@@ -149,7 +149,11 @@ function course_room_rows(int $cols, callable $cells): string
         $first = true;
         foreach (($rooms[(int) $c['id']] ?? [0 => 0]) as $room => $n) {
             $i++;
-            $o .= tr($cells($c, $room, $n, $i, $first));
+            $row = $cells($c, $room, $n, $i, $first);
+            if ($first) {
+                $row[1][0] .= task_teacher_note($c);
+            }
+            $o .= tr($row);
             $first = false;
         }
     }
@@ -417,7 +421,7 @@ function rows_task_respons_subject()
 
 function att_row_cells(string $option, string $icon, string $title): callable
 {
-    $stats = att_stats(my_courses());
+    $stats = att_stats(task_courses());
     return function ($c, $room, $n, $i, $first) use ($stats, $option, $icon, $title) {
         [$done, $last] = $stats[(int) $c['id']][$room] ?? [0, null];
         $total = (int) $c['period'];
@@ -457,7 +461,7 @@ const DUTIES = [1 => 'หัวหน้าห้อง', 2 => 'รองหั�
 
 function rows_task_respons_student()
 {
-    $students = advisor_students();
+    $students = task_students();
     $duty = [];
     if ($students) {
         foreach (q("SELECT `member_id`,`value` FROM {user_meta} WHERE `name`='mis_duty' AND `member_id` IN (".implode(',', array_map(fn($s) => (int) $s['id'], $students)).')') as $r) {
@@ -474,7 +478,7 @@ function rows_task_respons_student()
             $sel .= '<option value="'.$id.'|'.$k.'" '.(($duty[$id] ?? 0) === $k ? 'selected' : '').'> '.$v.'</option>';
         }
         $sel .= '</select>';
-        $o .= tr([[++$i, ' width="20" align="center"'], h($s['student_id']), name_nbsp($s['name']), [(int) $s['active'] ? 'ศึกษาอยู่' : 'พ้นสภาพ', ' '], '', h($s['phone']),
+        $o .= tr([[++$i, ' width="20" align="center"'], h($s['student_id']), name_nbsp($s['name']), ...task_room_cell($s), ...[[(int) $s['active'] ? 'ศึกษาอยู่' : 'พ้นสภาพ', ' '], '', h($s['phone'])],
             [photo_img($id), ' align="center"'], $sel, ['-', ' style="text-align:center"'], ['-', ' style="text-align:center"'],
             ['<a href="../../school-student?id='.$id.'" border="0" title="แก้ไขข้อมูลนักเรียน" class="icontooltip"><img title="แก้ไข" border="0" src="../icon_tools/vec_pencil_dark.png" rel="../icon_tools/vec_pencil_gray.png" class="overlay" height="20"/></a>', ' style="text-align:center;width:45px"']]);
     }
@@ -484,11 +488,12 @@ function rows_task_respons_student()
 /** กำหนดหน้าที่ให้นักเรียน (ปุ่ม "กำหนดหน้าที่ให้กับนักเรียน" ส่ง duty[] = "รหัส|หน้าที่") */
 function act_task_respons_student_AssignDuty(): void
 {
-    $ids = array_map(fn($s) => (int) $s['id'], advisor_students());
+    $ids = task_students_by_id();
+    $old = array_column(q("SELECT `member_id`,`value` FROM {user_meta} WHERE `name`='mis_duty'"), 'value', 'member_id');
     foreach ((array) ($_POST['duty'] ?? []) as $v) {
         [$sid, $duty] = array_pad(explode('|', (string) $v), 2, '');
         $sid = (int) $sid;
-        if (!in_array($sid, $ids, true)) {
+        if (!isset($ids[$sid]) || (int) $duty === (int) ($old[$sid] ?? 0)) { // บันทึกเฉพาะที่เปลี่ยน
             continue;
         }
         q("DELETE FROM {user_meta} WHERE `name`='mis_duty' AND `member_id`=?", [$sid]);
@@ -533,14 +538,14 @@ function under80(bool $advisor): array
 {
     att_ensure();
     if ($advisor) {
-        $ids = array_map(fn($s) => (int) $s['id'], advisor_students());
+        $ids = array_map(fn($s) => (int) $s['id'], task_students());
         if (!$ids) {
             return [];
         }
         [$y, $t] = term();
         $where = 'A.`student_id` IN ('.implode(',', $ids).') AND C.`year`='.(int) $y.' AND C.`term`='.(int) $t;
     } else {
-        $cs = array_map(fn($c) => (int) $c['id'], my_courses());
+        $cs = array_map(fn($c) => (int) $c['id'], task_courses());
         if (!$cs) {
             return [];
         }
@@ -577,7 +582,7 @@ function rows_task_failure_attend()
 
 function rows_task_attend_consider()
 {
-    return ['__APPEND__' => under80_table(under80(true), 'รายชื่อนักเรียนที่มีเวลาเรียนไม่ถึง 80% (ประจำชั้น)')];
+    return ['__APPEND__' => under80_table(under80(true), 'รายชื่อนักเรียนที่มีเวลาเรียนไม่ถึง 80% ('.(task_wide() ? task_scope_text() : 'ประจำชั้น').')')];
 }
 
 /* ---------------------------------------------------------------- ข้อมูลส่วนตัว */

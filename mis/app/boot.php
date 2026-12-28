@@ -28,6 +28,7 @@ require MIS_APP.'stusys.php';
 require MIS_APP.'gradeedit.php';
 require MIS_APP.'graderoom.php';
 require MIS_APP.'attpct.php';
+require MIS_APP.'taskscope.php';
 require MIS_APP.'ctwitness.php';
 require MIS_APP.'educal.php';
 require MIS_APP.'attend.php';

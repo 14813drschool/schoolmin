@@ -10,12 +10,32 @@
   HTMLFormElement.prototype.submit = function () {
     leaving = true;
     setTimeout(function () { leaving = false; }, 3000); // ถูกยกเลิก (เช่น ตรวจคะแนนไม่ผ่าน) ให้เตือนได้อีก
+    if (this.hasAttribute('data-pack')) pack(this);
     return submit.apply(this, arguments);
   };
   document.addEventListener('submit', function () {
     leaving = true;
     setTimeout(function () { leaving = false; }, 3000);
   }, true);
+
+  // รายชื่อทั้งโรงเรียน: รวมช่องแบบ ชื่อ[รหัส] เป็น JSON ช่องเดียว (เซิร์ฟเวอร์รับได้ไม่เกิน 1,000 ช่องต่อครั้ง)
+  function pack(f) {
+    var out = [], off = [], els = f.elements;
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (!e.name || e.disabled || !/^\w+\[\w*\]$/.test(e.name)) continue;
+      off.push(e);
+      if ((e.type === 'checkbox' || e.type === 'radio') && !e.checked) continue;
+      out.push([e.name, e.value]);
+    }
+    if (out.length < 300) return;
+    var h = f.querySelector('input[name="mjp"]') || f.appendChild(document.createElement('input'));
+    h.type = 'hidden';
+    h.name = 'mjp';
+    h.value = JSON.stringify(out);
+    off.forEach(function (e) { e.disabled = true; });
+    setTimeout(function () { off.forEach(function (e) { e.disabled = false; }); h.remove(); }, 0);
+  }
 
   function changed(el) {
     if (el.disabled || el.readOnly || el.hasAttribute('data-noguard')) return false;

@@ -75,6 +75,53 @@ function pos_seed(): void
     md_set('cfg', 'pos_seed', '', '', '1');
 }
 
+/** ตำแหน่งที่ได้สิทธิ์ตามบทบาท (ตั้งครั้งเดียว แอดมินเปลี่ยนได้ที่เมนู "ตำแหน่ง") [ชื่อที่ถือว่าตรงกัน, ชื่อที่เพิ่มถ้ายังไม่มี, สิทธิ์] */
+const POS_ROLE_SEED = [
+    ['/^(เจ้าหน้าที่|ฝ่าย|งาน|หัวหน้าฝ่าย|หัวหน้างาน)?ธุรการ$/u', 'เจ้าหน้าที่ธุรการ', ['general', '@manager']],
+    ['/^(เจ้าหน้าที่|ฝ่าย|งาน|หัวหน้าฝ่าย|หัวหน้างาน)?วิชาการ$/u', 'เจ้าหน้าที่วิชาการ', ['academic']],
+    ['/^(เจ้าหน้าที่|ฝ่าย|งาน)?(ไอที|IT|บริหารจัดการเว็บไซต์)( ?\(.*\))?$/iu', 'เจ้าหน้าที่ไอที (บริหารจัดการเว็บไซต์)', ['general']],
+];
+
+function pos_role_seed(): void
+{
+    pos_seed();
+    if (md_get('cfg', 'pos_role_seed') === '1') {
+        return;
+    }
+    foreach (POS_ROLE_SEED as [$re, $name, $give]) {
+        $find = fn() => array_keys(array_filter(array_map(fn($n) => trim((string) $n), cats('position')), fn($n) => (bool) preg_match($re, $n)));
+        $ids = $find();
+        if (!$ids) {
+            cat_save('position', null, $name);
+            $x = q1('SELECT `category_id` FROM {category} WHERE `type`=? AND `topic`=? ORDER BY CAST(`category_id` AS UNSIGNED) DESC LIMIT 1', ['position', $name]);
+            $ids = $x ? [$x['category_id']] : [];
+        }
+        foreach ($ids as $id) {
+            pos_grant((string) $id, array_merge(pos_grants((string) $id), $give));
+        }
+    }
+    md_set('cfg', 'pos_role_seed', '', '', '1');
+}
+
+/** สิทธิ์ของตำแหน่ง: ชื่อโมดูล และช่อง login เช่น "@manager" (ดู POS_DOORS) */
+function pos_grants(string $pos): array
+{
+    return json_decode((string) md_get('pos_mod', $pos), true) ?: [];
+}
+
+function pos_grant(string $pos, array $g): void
+{
+    $g = array_values(array_unique($g));
+    md_set('pos_mod', $pos, '', '', $g ? json_encode($g) : null);
+}
+
+/** ตำแหน่งของบุคลากรคนนี้กำหนดให้ login ช่องนี้ได้หรือไม่ */
+function pos_door(int $uid, string $role): bool
+{
+    $pos = (string) (q1('SELECT `position` FROM {personnel} WHERE `id`=?', [$uid])['position'] ?? '');
+    return $pos !== '' && $pos !== '0' && in_array('@'.$role, pos_grants($pos), true);
+}
+
 /** โมดูลที่ได้จากตำแหน่งของบุคลากร */
 function pos_modules(int $uid): array
 {
@@ -344,7 +391,7 @@ function run_admin(string $option, string $func): void
         render_page('ไม่มีสิทธิ์เข้าใช้งานระบบ', denied_box(), '');
         return;
     }
-    pos_seed();
+    pos_role_seed();
     // โหมดระบบรับชำระเงิน: เปิดได้เฉพาะเมนูการเงิน (เมนูอื่นกลับหน้าหลักการเงิน)
     if (pay_mode() && $option !== '' && !option_modules($option) && !in_array($func, PAY_MODE_EXTRA[$option] ?? [null], true)) {
         redirect('index.php?module=admin&home=finance');
@@ -550,20 +597,52 @@ function cat_page(string $type, string $option, string $label, bool $post, calla
 }
 
 function adm_room(bool $post) { return cat_page('room', 'room', 'ห้องเรียน', $post, fn($id) => ['รหัส '.h($id)], ['รหัสห้อง']) . '<p style="width:983px;margin:0 auto;text-align:left" class="gray_12">ตั้งชื่อห้องเป็น "เลขชั้น/เลขห้อง" เช่น 1/1, 1/2 ระบบจะจัดห้องเข้าระดับชั้นลำดับที่ 1 ให้อัตโนมัติ</p>'; }
+/** ช่อง login ที่กำหนดให้ตำแหน่งเข้าได้ (ช่องอื่นมาพร้อมโมดูล: งานวิชาการ = โมดูลวิชาการ, เว็บ รร. = โมดูลทั่วไป, ผู้ดูแลระบบ = มีโมดูลใดก็ได้) */
+const POS_DOORS = ['@manager' => 'ผู้บริหาร', '@sara_header' => 'กลุ่มสาระ', '@teacher' => 'งานครู'];
+const POS_MODS = ['main' => 'ทะเบียน', 'academic' => 'วิชาการ', 'affairs' => 'กิจการ นร.', 'personnel' => 'บุคลากร', 'general' => 'ทั่วไป / เว็บ', 'finance' => 'รับชำระเงิน', 'stusys' => 'ระบบ นร.', 'settings' => 'ตั้งค่า'];
+
 function adm_position(bool $post)
 {
-    pos_seed();
-    // ผูกสิทธิ์ระบบรับชำระเงินกับตำแหน่ง (ติ๊กแล้วบุคลากรตำแหน่งนี้เข้า /schoolpayment ได้)
-    if ($post && isset($_POST['pos_fin'])) {
-        $pid = (string) (int) $_POST['pos_fin'];
-        md_set('pos_mod', $pid, '', '', !empty($_POST['on']) ? json_encode(['finance']) : null);
+    pos_role_seed();
+    $super = (int) (me()['status'] ?? 0) === 1; // เปลี่ยนสิทธิ์ของตำแหน่งได้เฉพาะผู้ดูแลระบบสูงสุด (กันเพิ่มสิทธิ์ให้ตำแหน่งของตนเอง)
+    $keys = array_merge(array_keys(POS_DOORS), array_keys(POS_MODS));
+    if ($post && isset($_POST['pos_save'])) {
+        if ($super) {
+            foreach ((array) ($_POST['ids'] ?? []) as $pid) {
+                $pid = (string) (int) $pid;
+                if (cat('position', $pid) !== '') {
+                    pos_grant($pid, array_intersect($keys, array_keys((array) ($_POST['g'][$pid] ?? []))));
+                }
+            }
+        }
         admin_done('position');
     }
-    $fin = fn($id) => [[(in_array('finance', json_decode((string) md_get('pos_mod', (string) $id), true) ?: [], true)
-        ? '<form method="post" action="'.h(a_url('position')).'" style="margin:0"><input type="hidden" name="pos_fin" value="'.(int) $id.'"/><button type="submit" class="general radius" style="height:24px;color:#1E8449" title="กดเพื่อยกเลิกสิทธิ์">✓ เข้าระบบการเงินได้</button></form>'
-        : '<form method="post" action="'.h(a_url('position')).'" style="margin:0"><input type="hidden" name="pos_fin" value="'.(int) $id.'"/><input type="hidden" name="on" value="1"/><button type="submit" class="general radius" style="height:24px;color:#777" title="กดเพื่อให้สิทธิ์">— ไม่มีสิทธิ์</button></form>'), ' align="center" width="190"']];
-    return cat_page('position', 'position', 'ตำแหน่ง', $post && !isset($_POST['pos_fin']), $fin, [['ระบบรับชำระเงิน (/schoolpayment)', ' style="text-align:center"']])
-        .'<p style="width:983px;margin:6px auto 0;text-align:left" class="gray_12">ตำแหน่งที่ "เข้าระบบการเงินได้" บุคลากรตำแหน่งนั้นจะเข้าระบบรับชำระเงิน (/schoolpayment) ได้ทันทีโดยไม่ต้องติ๊กสิทธิ์รายคน — กำหนดตำแหน่งของบุคลากรที่เมนู "บุคลากร"</p>';
+    if (isset($_GET['del'])) {
+        md_set('pos_mod', (string) (int) $_GET['del'], '', '', null); // ลบตำแหน่ง = ลบสิทธิ์ที่ผูกไว้ (รหัสอาจถูกใช้ซ้ำกับตำแหน่งใหม่)
+    }
+    $all = md_map('pos_mod', '');
+    $cols = function ($id) use ($all, $keys, $super) {
+        $g = json_decode((string) ($all[$id] ?? ''), true) ?: [];
+        $o = [];
+        foreach ($keys as $n => $k) {
+            $o[] = [($n ? '' : '<input type="hidden" form="posform" name="ids[]" value="'.(int) $id.'"/>').'<input type="checkbox" form="posform" name="g['.(int) $id.']['.$k.']" value="1"'.(in_array($k, $g, true) ? ' checked' : '').($super ? '' : ' disabled').'/>',
+                ' align="center"'.($n < count(POS_DOORS) ? ' style="background:#FFF8E7"' : '')];
+        }
+        return $o;
+    };
+    $head = [];
+    foreach (POS_DOORS as $l) {
+        $head[] = [h($l), ' style="text-align:center;font-size:11px;width:58px;background:#FFE9B8" title="login ช่อง '.h($l).' ได้"'];
+    }
+    foreach (POS_MODS as $l) {
+        $head[] = [h($l), ' style="text-align:center;font-size:11px;width:58px"'];
+    }
+    return cat_page('position', 'position', 'ตำแหน่ง', $post && !isset($_POST['pos_save']), $cols, $head)
+        .'<form id="posform" method="post" action="'.h(a_url('position')).'" style="width:983px;margin:10px auto 0;text-align:right"><input type="hidden" name="pos_save" value="1"/>'
+        .($super ? '<a href="javascript:void(0)" onclick="document.getElementById(\'posform\').submit()" id="pinkgreenbtns"><img src="../icon_tools/vec_add_white.png" height="16"/> บันทึกสิทธิ์ของตำแหน่ง</a>' : '<span class="gray_12">เปลี่ยนสิทธิ์ได้เฉพาะผู้ดูแลระบบสูงสุด</span>').'</form>'
+        .'<div style="width:983px;margin:8px auto 0;text-align:left;line-height:1.8" class="gray_12">ติ๊กแล้วกดบันทึก มีผลกับบุคลากรทุกคนในตำแหน่งนั้น ไม่ต้องติ๊กรายคน<br>'
+        .'<b>ช่องสีเหลือง</b> = login ช่องนั้นได้ (ครูที่มีวิชาสอน ผู้บริหาร และหัวหน้ากลุ่มสาระที่กำหนดไว้แล้ว เข้าช่องของตนได้อยู่แล้ว ไม่ต้องติ๊ก)<br>'
+        .'<b>โมดูล</b> = ใช้งานเมนูนั้นได้ และ login ช่อง "ผู้ดูแลระบบ" ได้ — <b>วิชาการ</b> เข้าช่อง "งานวิชาการ" ได้ด้วย / <b>ทั่วไป</b> เข้าช่อง "บริหารจัดการเว็บ รร." ได้ด้วย</div>';
 }
 function adm_department(bool $post) { return cat_page('department', 'department', 'กลุ่มงาน/กลุ่มสาระ', $post); }
 function adm_sara(bool $post) { return cat_page('department', 'sara', 'กลุ่มสาระการเรียนรู้', $post); }

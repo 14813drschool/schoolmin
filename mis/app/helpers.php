@@ -467,9 +467,13 @@ function login_role_ok(array $u, string $role): bool
     if (is_student($u)) {
         return false; // นักเรียนใช้ช่อง "นักเรียน/ผู้ปกครอง" (/student)
     }
+    pos_role_seed();
     $admin = (int) $u['status'] === 1;
     $mods = user_modules($u);
     $exec = in_array($id, array_column(executives(), 0), true);
+    if (!$admin && pos_door($id, $role)) {
+        return true; // กำหนดไว้ที่เมนู "ตำแหน่ง"
+    }
     switch ($role) {
         case 'admin':       // ผู้ดูแลระบบ และผู้ที่ได้รับสิทธิ์โมดูล (เช่น เจ้าหน้าที่การเงิน)
             return $mods !== [];

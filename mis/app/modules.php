@@ -381,27 +381,13 @@ function adm_sara_head(bool $post)
 /** อ่าน CSV ที่อัปโหลด (รองรับ UTF-8 และ TIS-620/Windows-874 จาก Excel) */
 function csv_rows(string $field): array
 {
-    if (empty($_FILES[$field]['tmp_name']) || !is_uploaded_file($_FILES[$field]['tmp_name'])) {
-        return [];
-    }
-    $raw = (string) file_get_contents($_FILES[$field]['tmp_name']);
-    $raw = preg_replace('/^\xEF\xBB\xBF/', '', $raw);
-    if (!mb_check_encoding($raw, 'UTF-8')) {
-        $raw = (string) @iconv('TIS-620', 'UTF-8//IGNORE', $raw);
-    }
-    $rows = [];
-    foreach (preg_split('/\r\n|\r|\n/', $raw) as $line) {
-        if (trim($line) !== '') {
-            $rows[] = array_map('trim', str_getcsv($line));
-        }
-    }
-    return $rows;
+    return upload_rows($field)[0]; // .xlsx หรือ .csv (xlsx.php)
 }
 
 function upload_form(string $option, string $title, string $help): string
 {
     return '<div class="form_content"><form method="post" enctype="multipart/form-data" action="'.h(a_url($option)).'" style="width:964px;margin:0 auto"><div class="formframeheader" style="width:970px"><div class="content_edit"><h1 style="margin-left:25px;margin-top:-3px">'.h($title).'</h1></div></div>'
-        .'<div class="formframe" style="width:970px;text-align:left;padding:15px 25px;box-sizing:border-box"><input type="file" name="csv" accept=".csv,.txt"/> <input type="submit" value="นำเข้า" class="general radius" style="height:25px"/><p class="gray_12" style="margin-top:10px">'.$help.'</p></div></form></div>';
+        .'<div class="formframe" style="width:970px;text-align:left;padding:15px 25px;box-sizing:border-box"><input type="file" name="csv" accept=".xlsx,.csv,.txt"/> <input type="submit" value="นำเข้า" class="general radius" style="height:25px"/><p class="gray_12" style="margin-top:10px">'.$help.'</p></div></form></div>';
 }
 
 function adm_score_import(bool $post)

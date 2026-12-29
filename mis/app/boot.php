@@ -29,6 +29,8 @@ require MIS_APP.'gradeedit.php';
 require MIS_APP.'graderoom.php';
 require MIS_APP.'attpct.php';
 require MIS_APP.'taskscope.php';
+require MIS_APP.'xlsx.php';
+require MIS_APP.'ppinfo.php';
 require MIS_APP.'studentform.php';
 require MIS_APP.'ctwitness.php';
 require MIS_APP.'educal.php';

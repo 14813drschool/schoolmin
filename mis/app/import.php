@@ -829,7 +829,7 @@ function adm_csv_import(bool $post)
     $result = '';
     if ($post && isset($sets[$key])) {
         $headers = array_keys($sets[$key][2]);
-        $rows = csv_rows('csv');
+        [$rows, $ferr] = upload_rows('csv');
         $add = $upd = 0;
         $errs = [];
         if ($key === 'dev_act' && $rows && !empty($_POST['replace'])) {
@@ -856,7 +856,7 @@ function adm_csv_import(bool $post)
             }
         }
         if (!$rows) {
-            $result = msg_box('ไม่พบข้อมูลในไฟล์ — กรุณาเลือกไฟล์ .csv', false);
+            $result = msg_box(h($ferr), false);
         } else {
             auto_enroll_dirty();
             if ($key === 'dev_act') {
@@ -888,10 +888,10 @@ function adm_csv_import(bool $post)
         $rows .= zrow([++$i, '<a id="'.$k.'"></a><b>'.h($label).'</b><br><span class="gray_12">'.h($mods[$mod][3] ?? $mods[$mod][0]).'</span>', '<span style="font-size:11px">'.h(implode(', ', array_keys($cols))).'</span><br><span class="gray_12" style="font-size:11px">'.h($note).'</span>',
             ['<a href="'.a_url('csv_import', '&tpl='.$k).'"><i class="fa fa-download"></i> ไฟล์ตัวอย่าง</a><br>'.(in_array($k, ['courses', 'enroll', 'scores'], true) ? '<select style="font-size:11px;height:20px;margin:2px 0" onchange="var a=this.parentNode.querySelector(\'a.exp\');a.href=a.href.replace(/&y=\\d*/,\'\')+(this.value?\'&y=\'+this.value:\'\')">'.$yopt.'</select><br>' : '').'<a class="exp" href="'.a_url('csv_import', '&export='.$k).'" style="color:#1E8449"><i class="fa fa-download"></i> ข้อมูลเดิมในระบบ</a>', ' align="center" style="white-space:nowrap"'],
             ['<form method="post" enctype="multipart/form-data" action="'.h(a_url('csv_import', '&set='.$k)).'" style="margin:0;white-space:nowrap"><input type="hidden" name="set" value="'.$k.'"/>'
-                .'<input type="file" name="csv" accept=".csv,.txt" required style="width:190px;font-size:11px"/> <input type="submit" value="นำเข้า" class="general radius" style="height:24px"/>'
+                .'<input type="file" name="csv" accept=".xlsx,.csv,.txt" required style="width:190px;font-size:11px"/> <input type="submit" value="นำเข้า" class="general radius" style="height:24px"/>'
                 .($k === 'dev_act' ? '<br><label style="font-size:11px;color:#C0392B"><input type="checkbox" name="replace" value="1" onclick="return !this.checked||confirm(\'ลบรายการกิจกรรมพัฒนาผู้เรียนเดิมทั้งหมด แล้วใช้รายการจากไฟล์แทน?\')"/> ลบรายการเดิมทั้งหมดก่อน (แทนที่)</label>' : '').'</form>', ' align="center"']], $i);
     }
-    $help = '<p style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">ขั้นตอน: 1) ดาวน์โหลดไฟล์ตัวอย่าง 2) กรอกข้อมูลใน Excel ตามหัวคอลัมน์ (ลบแถวตัวอย่างออก) 3) บันทึกเป็น CSV (UTF-8) 4) เลือกไฟล์แล้วกด "นำเข้า"<br>'
+    $help = '<p style="width:983px;margin:0 auto 8px;text-align:left" class="gray_12">ขั้นตอน: 1) ดาวน์โหลดไฟล์ตัวอย่าง 2) กรอกข้อมูลใน Excel ตามหัวคอลัมน์ (ลบแถวตัวอย่างออก) 3) บันทึกเป็น Excel (.xlsx) หรือ CSV (UTF-8) 4) เลือกไฟล์แล้วกด "นำเข้า"<br>'
         .'แก้ไขข้อมูลเดิม: กด "ข้อมูลเดิมในระบบ" เพื่อดาวน์โหลดข้อมูลที่มีอยู่ (รายวิชา/ลงทะเบียน/ผลการเรียน ได้ทุกปีการศึกษา หรือเลือกเฉพาะปี / ชุมนุม/พฤติกรรม/ทุน/การลา/ค่าบำรุง/การชำระเงิน เป็นของภาคเรียนที่เลือกดู '.yt().' — เปลี่ยนภาคเรียนด้านบนเพื่อดาวน์โหลดภาคอื่น) แก้ไขใน Excel แล้วนำเข้ากลับ — รหัสผ่านบุคลากรเว้นว่างไว้ (ไม่เปลี่ยนรหัสผ่านเดิม)<br>'
         .'วันที่ใช้รูปแบบ วว/ดด/ปปปป (พ.ศ.) / ระดับชั้นใช้ชื่อเต็มหรือชื่อย่อ เช่น ม.1 / ห้องใช้ชื่อห้อง เช่น 1/1 / ข้อมูลที่มีอยู่แล้วจะถูกปรับปรุง ไม่สร้างซ้ำ</p>';
     return ['นำเข้าข้อมูลจากไฟล์ CSV', $result.$help.list_table('ชุดข้อมูลที่นำเข้าได้', ['#', 'ข้อมูล', 'คอลัมน์ในไฟล์', ['ตัวอย่าง', ' style="text-align:center"'], ['นำเข้าไฟล์', ' style="text-align:center"']], $rows, count($sets).' ชุดข้อมูล')];

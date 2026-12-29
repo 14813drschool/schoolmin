@@ -31,7 +31,7 @@ function task_scope_boot(): void
         setcookie('mis_task_c', $v, ['path' => '/mis/', 'httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
     }
     // ฟอร์มขนาดใหญ่ส่งมาเป็น JSON ช่องเดียว (เซิร์ฟเวอร์รับได้ไม่เกิน 1,000 ช่องต่อครั้ง)
-    if (isset($_POST['mjp']) && ($_GET['module'] ?? '') === 'task') {
+    if (isset($_POST['mjp']) && (($_GET['module'] ?? '') === 'task' || ($_GET['option'] ?? '') === 'pp_info')) {
         foreach (json_decode((string) $_POST['mjp'], true) ?: [] as $x) {
             if (is_array($x) && preg_match('/^(\w+)\[(\w*)\]$/', (string) ($x[0] ?? ''), $m)) {
                 if (!is_array($_POST[$m[1]] ?? null)) {

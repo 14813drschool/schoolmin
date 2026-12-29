@@ -293,6 +293,9 @@ function adm_grade_room(bool $post)
         $text = (string) ($_POST['paste'] ?? '');
         if (!empty($_FILES['file']['tmp_name']) && is_uploaded_file($_FILES['file']['tmp_name'])) {
             $text = (string) file_get_contents($_FILES['file']['tmp_name']);
+            if (str_starts_with($text, "PK\x03\x04")) { // Excel .xlsx
+                $text = implode("\n", array_map(fn($r) => implode("\t", str_replace(["\t", "\n"], ' ', $r)), xlsx_rows($text) ?? []));
+            }
         }
         $r = gr_parse($text);
         $codeIdx = [];
@@ -383,7 +386,7 @@ function adm_grade_room(bool $post)
     $impBox = '<details class="gr-box" open><summary style="cursor:pointer;color:#1F618D">นำเข้าคะแนนทั้งห้องจากไฟล์ / วางจาก Excel</summary>'
         .'<form method="post" enctype="multipart/form-data" action="'.h($base.'&act=import').'" style="padding-top:6px"><div class="gray_12">รูปแบบเดียวกับตารางสรุปผลการเรียนรายห้อง: แถวรหัสวิชา (เช่น ท31101) แถวถัดไปเป็นชื่อวิชาและหน่วยกิต, แถวบนสุดเป็นกลุ่ม พื้นฐาน/เพิ่มเติม, มีคอลัมน์ "รหัส" (รหัสนักเรียน) — คอลัมน์อื่น เช่น ชื่อ เลขประจำตัวประชาชน รวม ร้อยละ เกรดเฉลี่ย ระบบไม่ใช้</div>'
         .'<div style="margin:6px 0"><a href="'.h($base.'&dl=blank').'"><i class="fa fa-download"></i> ไฟล์ตัวอย่าง (รายชื่อห้องนี้ + รายวิชา ยังไม่มีคะแนน)</a> &nbsp;|&nbsp; <a href="'.h($base.'&dl=data').'" style="color:#1E8449"><i class="fa fa-download"></i> ไฟล์พร้อมคะแนนเดิมในระบบ (แก้แล้วนำเข้าเพื่ออัปเดต)</a></div>'
-        .'<div style="margin:6px 0">ไฟล์ CSV <input type="file" name="file" accept=".csv,.txt,.tsv"/> หรือคัดลอกตารางทั้งหมด (รวมหัวตาราง) มาวางด้านล่าง</div><textarea name="paste" style="width:100%;height:90px;font-size:12px" placeholder="วางข้อมูลจาก Excel / Google Sheets ที่นี่"></textarea>'
+        .'<div style="margin:6px 0">ไฟล์ Excel / CSV <input type="file" name="file" accept=".xlsx,.csv,.txt,.tsv"/> หรือคัดลอกตารางทั้งหมด (รวมหัวตาราง) มาวางด้านล่าง</div><textarea name="paste" style="width:100%;height:90px;font-size:12px" placeholder="วางข้อมูลจาก Excel / Google Sheets ที่นี่"></textarea>'
         .'<div style="margin-top:6px"><input type="submit" value="อ่านข้อมูลใส่ตาราง (ยังไม่บันทึก)" class="general radius"/></div></form></details>';
     $js = '<script>(function(){var SC='.$scale.',PS='.PASS_SCORE.',TX=["ร","มส","มผ","ผ"];function th(v){return String(v).replace(/[๐-๙]/g,function(d){return "๐๑๒๓๔๕๖๗๘๙".indexOf(d)})}'
         .'function gOf(t){if(t<PS)return "0";for(var i=0;i<SC.length;i++)if(t>=SC[i][0])return SC[i][1];return "0"}'

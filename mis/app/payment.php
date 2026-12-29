@@ -244,7 +244,37 @@ function new_id(): string
     return (string) round(microtime(true) * 1000).random_int(10, 99);
 }
 
-/** สร้างยอดชำระตามงวดของหนังสือสัญญา (ซ้ำได้: งวดที่สร้างแล้วไม่สร้างใหม่) คืนจำนวนงวดที่สร้าง */
+/** วันครบกำหนดถัดไปอีก $m เดือน: วันเดียวกันของเดือน ถ้าเดือนนั้นไม่มีวันนั้น (เช่น 30 ก.พ.) ใช้วันสุดท้ายของเดือน */
+function bill_due_add(string $ymd, int $m): string
+{
+    $t = strtotime($ymd);
+    $f = mktime(0, 0, 0, (int) date('n', $t) + $m, 1, (int) date('Y', $t));
+    return date('Y-m-', $f).str_pad((string) min((int) date('j', $t), (int) date('t', $f)), 2, '0', STR_PAD_LEFT);
+}
+
+/** ปรับเลขงวดในชื่อรายการของยอดที่ยังไม่ชำระ และในใบแจ้งหนี้ที่ออกไว้แล้ว คืน true เมื่อมีการเปลี่ยน */
+function bill_set_period(array $b, int $no): bool
+{
+    $old = (string) ($b['title'] ?? '');
+    $new = preg_match('/งวดที่\s*\d+/u', $old) ? (string) preg_replace('/งวดที่\s*\d+/u', 'งวดที่ '.$no, $old, 1) : trim($old).' งวดที่ '.$no;
+    if ($new === $old) {
+        return false;
+    }
+    $b['title'] = $new;
+    bill_put((string) $b['id'], $b);
+    $iv = (string) ($b['invoice'] ?? '');
+    if ($iv !== '' && function_exists('sb_doc') && ($doc = sb_doc($iv))) {
+        $doc['title'] = str_replace($old, $new, (string) ($doc['title'] ?? ''));
+        if (isset($doc['q_items'][0][0])) {
+            $doc['q_items'][0][0] = str_replace($old, $new, (string) $doc['q_items'][0][0]);
+        }
+        unset($doc['id'], $doc['_id']);
+        md_set('sb_doc', $iv, (string) ($doc['by'] ?? ''), '', json_encode($doc, JSON_UNESCAPED_UNICODE));
+    }
+    return true;
+}
+
+/** สร้างยอดชำระตามงวดของหนังสือสัญญา (ซ้ำได้: งวดที่สร้างแล้วไม่สร้างใหม่ แค่ปรับเลขงวดของยอดที่ยังไม่ชำระ) คืนจำนวนงวดที่สร้าง/ปรับ */
 function bill_from_contract(string $docId, array $d): int
 {
     $cid = (string) ($d['ct_cust'] ?? '');
@@ -255,16 +285,21 @@ function bill_from_contract(string $docId, array $d): int
     $plan = (string) ($d['ct_plan'] ?? 'once');
     $n = $plan === 'once' ? 1 : max(1, min(120, (int) ($d['ct_periods'] ?? 1)));
     $start = (string) ($d['ct_start'] ?? '') ?: date('Y-m-d');
+    $from = max(0, (int) ($d['ct_from'] ?? 0)); // สัญญานี้เริ่มที่งวดที่เท่าไร (0 = ไม่ระบุ = งวดที่ 1)
     $made = 0;
     for ($k = 0; $k < $n; $k++) {
         $id = 'ct'.$docId.'-'.($k + 1);
-        if (bill_get($id)) {
+        $no = ($from ?: 1) + $k;
+        if ($b = bill_get($id)) {
+            if ($from && ($b['status'] ?? '') === 'unpaid') {
+                $made += bill_set_period($b, $no) ? 1 : 0;
+            }
             continue;
         }
-        $due = $plan === 'once' ? $start : date('Y-m-d', strtotime($start.' +'.$k.' '.($plan === 'year' ? 'year' : 'month')));
+        $due = $plan === 'once' ? $start : bill_due_add($start, $plan === 'year' ? $k * 12 : $k);
         $t = strtotime($due);
-        $period = $plan === 'month' ? 'งวดที่ '.($k + 1).' (เดือน'.TH_MONTHS[(int) date('n', $t)].' '.((int) date('Y', $t) + 543).')'
-            : ($plan === 'year' ? 'งวดที่ '.($k + 1).' (ปี '.((int) date('Y', $t) + 543).')' : '');
+        $period = $plan === 'month' ? 'งวดที่ '.$no.' (เดือน'.TH_MONTHS[(int) date('n', $t)].' '.((int) date('Y', $t) + 543).')'
+            : ($plan === 'year' ? 'งวดที่ '.$no.' (ปี '.((int) date('Y', $t) + 543).')' : ($from ? 'งวดที่ '.$no : ''));
         bill_put($id, ['cid' => $cid, 'title' => trim('ค่า'.preg_replace('/^สัญญา/u', '', (string) ($d['title'] ?? 'ตามสัญญา')).' '.$period), 'amount' => $amt, 'due' => $due,
             'contract' => $docId, 'status' => 'unpaid', 'created' => date('Y-m-d H:i:s'), 'by' => (int) (me()['id'] ?? 0)]);
         $made++;

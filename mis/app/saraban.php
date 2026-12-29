@@ -80,6 +80,7 @@ const SB_FIELDS = [
     'ct_plan' => ['contract'],
     'ct_amount' => ['contract'],
     'ct_periods' => ['contract'],
+    'ct_from' => ['contract'], // สัญญานี้เริ่มที่งวดที่เท่าไร (เว้นว่าง = งวดที่ 1)
     'ct_start' => ['contract'],
     'ct_w' => ['contract'],
     'ct_ws1' => ['contract'],
@@ -302,7 +303,7 @@ function adm_sb_letter(bool $post)
                 .(in_array($cst, ['edit', 'cancel', 'revised'], true) ? ' <a href="'.h(a_url('sb_letter', '&ctclear='.rawurlencode($id))).'" style="font-size:11px" onclick="return confirm(\'ล้างคำขอนี้ ให้สถานะกลับเป็นรอผู้สมัครลงนาม?\')">ล้างคำขอ</a>' : '').'</div>';
         }
         if (($d['type'] ?? '') === 'contract' && ($d['ct_cust'] ?? '') !== '' && (float) ($d['ct_amount'] ?? 0) > 0) {
-            $pr .= ' <a href="'.h(a_url('sb_letter', '&seed='.rawurlencode($id))).'" title="สร้างยอดชำระทุกงวดให้คู่สัญญา" style="font-size:11px;white-space:nowrap" onclick="return confirm(\'สร้างยอดชำระตามงวดของสัญญานี้? (งวดที่สร้างแล้วจะไม่สร้างซ้ำ)\')">สร้างยอดชำระ</a>';
+            $pr .= ' <a href="'.h(a_url('sb_letter', '&seed='.rawurlencode($id))).'" title="สร้างยอดชำระทุกงวดให้คู่สัญญา" style="font-size:11px;white-space:nowrap" onclick="return confirm(\'สร้างยอดชำระตามงวดของสัญญานี้? (งวดที่สร้างแล้วจะไม่สร้างซ้ำ ยอดที่ยังไม่ชำระจะปรับเลขงวดตามสัญญา)\')">สร้างยอดชำระ</a>';
         }
         $rows .= zrow([
             [$i + 1, ' align="center"'],
@@ -442,7 +443,9 @@ function sb_form(string $id, string $type): array
         'ct_b' => ['ฝ่ายที่สอง (คู่สัญญา)', $ta('ct_b', 45).$tip('ชื่อ/หน่วยงาน ที่อยู่ เลขประจำตัวผู้เสียภาษีหรือบัตรประชาชน'), false],
         'ct_b_rep' => ['ผู้ลงนามฝ่ายที่สอง', inp('ct_b_rep', $v('ct_b_rep'), 300).' ตำแหน่ง '.inp('ct_b_pos', $v('ct_b_pos'), 250), false],
         'ct_plan' => ['ค่าตอบแทน / การชำระเงิน', sel('ct_plan', CT_PLANS, $v('ct_plan') ?: 'month', 'style="width:120px"').' งวดละ '.inp('ct_amount', $v('ct_amount'), 110, 'text', 'inputmode="decimal" placeholder="0.00"').' บาท'
-            .' จำนวน '.inp('ct_periods', $v('ct_periods'), 50, 'text', 'inputmode="numeric"').' งวด เริ่มชำระงวดแรก '.inp('ct_start', $v('ct_start') !== '' ? iso_to_be($v('ct_start')) : '', 110, 'text', 'placeholder="วว/ดด/ปปปป"')
+            .' จำนวน '.inp('ct_periods', $v('ct_periods'), 50, 'text', 'inputmode="numeric"').' งวด'
+            .'<div style="margin-top:6px">เริ่มที่<b>งวดที่</b> '.inp('ct_from', $v('ct_from'), 50, 'text', 'inputmode="numeric" placeholder="1"').' กำหนดชำระงวดนั้น '.inp('ct_start', $v('ct_start') !== '' ? iso_to_be($v('ct_start')) : '', 110, 'text', 'placeholder="วว/ดด/ปปปป"').'</div>'
+            .$tip('ทำสัญญารอบต่อไป: ใส่เลขงวดที่ต่อจากสัญญาก่อน เช่น สัญญาแรกมี 12 งวด สัญญาใหม่ใส่ 13 — เว้นว่าง = เริ่มงวดที่ 1')
             .$tip('ใส่ยอดเงินเพื่อพิมพ์ข้อสัญญาเรื่องการชำระเงินให้อัตโนมัติ และสร้างยอดชำระทุกงวดให้คู่สัญญา (ปุ่ม "สร้างยอดชำระ" ในทะเบียนหนังสือ) — เว้นว่าง = ไม่มีข้อนี้'), false],
         'ct_w' => ['พยาน', $ta('ct_w', 40).$tip('บรรทัดละ ๑ คน (ไม่เกิน ๒ คน) เว้นว่างได้').sb_ct_wit_sel($v('ct_ws1'), $v('ct_ws2'), $id), false],
         'q_deliver' => ['กำหนดส่งมอบ', 'ภายใน '.inp('q_deliver', $v('q_deliver'), 60).' วัน นับจากวันที่ได้รับใบสั่งซื้อ/สั่งจ้าง'.$tip('เว้นว่าง = ไม่พิมพ์บรรทัดนี้'), false],
@@ -604,6 +607,12 @@ function sb_save()
     $d['ct_logo'] = !empty($_POST['ct_logo']) ? '1' : '0';
     $d['ct_amount'] = (string) round((float) str_replace([',', ' '], '', $d['ct_amount']), 2);
     $d['ct_periods'] = (string) max(1, min(120, (int) $d['ct_periods']));
+    $fr = (int) preg_replace('/\D/', '', strtr($d['ct_from'], array_flip(SB_TH_DIGITS)));
+    if ($fr > 0) {
+        $d['ct_from'] = (string) min(999, $fr);
+    } else {
+        unset($d['ct_from']); // ไม่ระบุ: ไม่เก็บช่องนี้ (สัญญาเดิมที่ลงนามแล้วเนื้อหายังตรงเดิม ไม่ต้องลงนามใหม่)
+    }
     $d['ct_start'] = $d['ct_start'] !== '' ? be_date_to_iso($d['ct_start'], '') : '';
     $d['ct_cust'] = function_exists('cust_get') && cust_get($d['ct_cust']) ? $d['ct_cust'] : '';
     if ($type === 'contract' && (trim($d['ct_b']) === '' || $d['title'] === '')) {
@@ -857,11 +866,13 @@ function sb_ct_pay_clause(array $d): string
     $n = $plan === 'once' ? 1 : max(1, (int) ($d['ct_periods'] ?? 1));
     $money = fn($x) => number_format($x, 2).' บาท ('.sb_bahttext($x).')';
     $start = (string) ($d['ct_start'] ?? '');
-    $due = $start !== '' ? ' โดยชำระงวดแรกภายในวันที่ '.strip_tags(sb_date($start, 'be')) : '';
+    $from = max(0, (int) ($d['ct_from'] ?? 0)); // 0 = ไม่ระบุ
+    $no = $from ? ($n > 1 ? ' (งวดที่ '.$from.' ถึงงวดที่ '.($from + $n - 1).')' : ' (งวดที่ '.$from.')') : '';
+    $due = $start !== '' ? ' โดยชำระ'.($from > 1 ? 'งวดที่ '.$from.' ' : 'งวดแรก').'ภายในวันที่ '.strip_tags(sb_date($start, 'be')) : '';
     $per = ['month' => 'เดือน', 'year' => 'ปี'][$plan] ?? '';
     $txt = $plan === 'once'
-        ? $lb.'ตกลงชำระค่าตอบแทนตามสัญญานี้ให้แก่'.$la.' เป็นเงินจำนวน '.$money($amt).$due
-        : $lb.'ตกลงชำระค่าตอบแทนตามสัญญานี้ให้แก่'.$la.' เป็นราย'.$per.' '.$per.'ละ '.$money($amt).' จำนวน '.$n.' งวด รวมเป็นเงินทั้งสิ้น '.$money($amt * $n).$due
+        ? $lb.'ตกลงชำระค่าตอบแทนตามสัญญานี้ให้แก่'.$la.' เป็นเงินจำนวน '.$money($amt).$no.$due
+        : $lb.'ตกลงชำระค่าตอบแทนตามสัญญานี้ให้แก่'.$la.' เป็นราย'.$per.' '.$per.'ละ '.$money($amt).' จำนวน '.$n.' งวด'.$no.' รวมเป็นเงินทั้งสิ้น '.$money($amt * $n).$due
             .($start !== '' ? ' และงวดถัดไปภายในวันเดียวกันของทุก'.$per : '');
     return $txt.' ผ่านการชำระด้วย QR พร้อมเพย์ในระบบสารสนเทศของโรงเรียน หรือช่องทางอื่นที่'.$la.'กำหนด และแนบหลักฐานการชำระเงินทุกครั้ง';
 }

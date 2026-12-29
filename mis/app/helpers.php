@@ -457,6 +457,48 @@ function mis_user_allowed(array $u, ?bool $personnel = null): bool
     return (bool) user_modules($u);
 }
 
+/**
+ * บัญชีนี้เข้าสู่ระบบทางช่อง (บทบาท) ที่เลือกได้หรือไม่
+ * ผู้ดูแลระบบ = เข้าได้เฉพาะช่องผู้ดูแลระบบ/เว็บโรงเรียน (ช่องอื่นต้องมีหน้าที่นั้นจริง เช่น สอนอยู่ เป็นผู้บริหาร)
+ */
+function login_role_ok(array $u, string $role): bool
+{
+    $id = (int) $u['id'];
+    if (is_student($u)) {
+        return false; // นักเรียนใช้ช่อง "นักเรียน/ผู้ปกครอง" (/student)
+    }
+    $admin = (int) $u['status'] === 1;
+    $mods = user_modules($u);
+    $exec = in_array($id, array_column(executives(), 0), true);
+    switch ($role) {
+        case 'admin':       // ผู้ดูแลระบบ และผู้ที่ได้รับสิทธิ์โมดูล (เช่น เจ้าหน้าที่การเงิน)
+            return $mods !== [];
+        case 'evaluator':   // งานวิชาการ
+            return !$admin && in_array('academic', $mods, true);
+        case 'sara_header': // หัวหน้ากลุ่มสาระ
+            foreach (md_rows('sara_head') as $r) {
+                $d = json_decode((string) $r['value'], true) ?: [];
+                if ($id === (int) ($d['person'] ?? 0) || $id === (int) ($d['deputy'] ?? 0)) {
+                    return true;
+                }
+            }
+            return false;
+        case 'manager':     // ผู้บริหาร
+            return $exec;
+        case 'schoolweb':   // บริหารจัดการเว็บโรงเรียน
+            return in_array('general', $mods, true);
+    }
+    // งานครู
+    if (q1('SELECT 1 x FROM {course} WHERE `teacher_id`=? LIMIT 1', [$id]) || q1('SELECT 1 x FROM {personnel} WHERE `id`=? AND `room`>0', [$id])) {
+        return true;
+    }
+    if ($admin) {
+        return false;
+    }
+    $p = is_array($u['permission'] ?? null) ? $u['permission'] : explode(',', (string) ($u['permission'] ?? ''));
+    return in_array('can_teacher', $p, true) || (!$mods && !$exec); // บุคลากรทั่วไปที่ไม่มีบทบาทอื่น ใช้ช่องงานครู
+}
+
 /** ผู้ใช้เป็นนักเรียนหรือไม่ */
 function is_student(?array $u = null): bool
 {

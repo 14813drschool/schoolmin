@@ -458,8 +458,10 @@ function admin_home(): string
     }
     $tiles .= '<div class="adm-tile"><h2>ออกจากระบบ</h2><a href="../logout.php"><img src="../images/admin/logout.svg" alt=""/></a></div>';
     $js = '<script>function homeBox(m){var b=document.querySelectorAll(".adm-box"),t=document.querySelectorAll(".adm-tile");for(var i=0;i<b.length;i++){b[i].style.display=b[i].id==="hb_"+m?"block":"none";}'
-        .'for(var j=0;j<t.length;j++){t[j].classList.toggle("on",t[j].id==="ht_"+m);}try{sessionStorage.setItem("misHome",m);}catch(e){}if(m){window.scrollTo(0,0);}}'
-        .'(function(){var m="'.preg_replace('/[^a-z]/', '', (string) ($_GET['home'] ?? (pay_mode() ? 'finance' : ''))).'";if(!m){try{m=sessionStorage.getItem("misHome")||"";}catch(e){}}if(m&&document.getElementById("hb_"+m)){homeBox(m);}})();</script>';
+        .'for(var j=0;j<t.length;j++){t[j].classList.toggle("on",t[j].id==="ht_"+m);}'
+        // ไม่จำเมนูที่เปิดล่าสุด: เข้าสู่ระบบ/กดโลโก้ = หน้าหลักเสมอ (เก็บไว้ใน URL เฉพาะเพื่อให้ปุ่มย้อนกลับของเบราว์เซอร์กลับมาที่เมนูเดิม)
+        .''.(pay_mode() ? '' : 'try{history.replaceState(null,"",m?"index.php?module=admin&home="+m:"index.php");}catch(e){}').'if(m){window.scrollTo(0,0);}}'
+        .'(function(){var m="'.preg_replace('/[^a-z]/', '', (string) ($_GET['home'] ?? (pay_mode() ? 'finance' : ''))).'";if(m&&document.getElementById("hb_"+m)){homeBox(m);}})();</script>';
     // เตือนยอดรอชำระของผู้สมัครที่ยังไม่ได้สร้างเอกสาร / ยังไม่ได้ส่งอีเมล (ผู้มีสิทธิ์โมดูลรับชำระเงิน)
     $warn = '';
     if (in_array('finance', $mine, true) && function_exists('bill_needs')) {

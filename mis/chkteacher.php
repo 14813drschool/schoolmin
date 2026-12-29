@@ -21,16 +21,9 @@ $u = q1('SELECT * FROM {user} WHERE `id`=?', [(int) (is_array($ud) ? ($ud['id'] 
 if (!$u || !mis_user_allowed($u)) {
     redirect('./?error=1');
 }
-// เข้าผิดช่อง (เช่น บัญชีครูกดเข้าทาง "ผู้ดูแลระบบ") = ไม่มีสิทธิ์เข้าใช้งาน (Code 403) แบบระบบเดิม
-$role = (string) ($_POST['role'] ?? 'teacher');
-$mods = user_modules($u);
-$need = [
-    'admin' => fn() => $mods !== [],                       // ผู้ดูแลระบบ: มีสิทธิ์ใช้งานโมดูลอย่างน้อย 1 โมดูล
-    'evaluator' => fn() => in_array('academic', $mods, true), // งานวิชาการ
-    'manager' => fn() => $mods !== [],                     // ผู้บริหาร
-    'schoolweb' => fn() => $mods !== [],                   // บริหารจัดการเว็บโรงเรียน
-];
-if (isset($need[$role]) && !$need[$role]()) {
+// เข้าผิดช่อง (บทบาทไม่ตรงกับบัญชี) = ไม่มีสิทธิ์เข้าใช้งาน (Code 403) แบบระบบเดิม
+if (!login_role_ok($u, (string) ($_POST['role'] ?? 'teacher'))) {
+    \Index\Auth\Model::logout($result['token']);
     redirect('./?error=403');
 }
 mis_auth_cookie('auth_token', $result['token'], \Index\Auth\Model::TOKEN_EXPIRY);

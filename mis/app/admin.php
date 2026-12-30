@@ -920,6 +920,7 @@ function adm_promote(bool $post)
                 $new = preg_match('/^(\d+)\/(.+)$/', $rn, $m) ? ($byName[((int) $m[1] + 1).'/'.$m[2]] ?? $s['room']) : $s['room'];
                 keep_room_history(q1('SELECT * FROM {student} WHERE `id`=?', [(int) $s['id']]));
                 q('UPDATE {student} SET `class`=?, `room`=? WHERE `id`=?', [(int) $ids[$k + 1], (int) $new, (int) $s['id']]);
+                md_set('promote', (int) $s['id'], (string) cur_term()[0], '', json_encode(['type' => 'promote', 'from' => (int) $s['room'], 'to' => (int) $new, 'note' => '', 'date' => date('Y-m-d')], JSON_UNESCAPED_UNICODE));
             }
         }
         admin_done('promote');

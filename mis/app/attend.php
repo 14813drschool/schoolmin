@@ -699,7 +699,7 @@ function auto_enroll_out(int $cid, int $sid, bool $out = true): void
 }
 
 /**
- * ลงทะเบียนอัตโนมัติของปีการศึกษาปัจจุบัน (ภาคเรียน 1 และ 2)
+ * ลงทะเบียนอัตโนมัติเฉพาะปีการศึกษาปัจจุบัน (ภาคเรียน 1 และ 2) — ปีถัดไปที่เตรียมรายวิชาไว้จะลงให้เมื่อกำหนดเป็นปีปัจจุบัน
  * - กิจกรรมพัฒนาผู้เรียน: สร้างรายวิชาตามรายการกิจกรรม (ระดับชั้น/ภาคเรียนที่กำหนด) ให้อัตโนมัติ
  * - รายวิชา/กิจกรรมที่ยังไม่มีนักเรียน: ลงทะเบียนนักเรียนทุกคนในระดับชั้นของรายวิชา
  *   และรายวิชาที่ระบบลงให้แล้ว จะเพิ่มนักเรียนใหม่ของระดับชั้นนั้นให้ด้วย
@@ -725,14 +725,26 @@ function auto_enroll(bool $force = false): void
         return;
     }
     md_set('auto_enroll', 'stamp', '', '', (string) time());
-    $years = array_unique(array_filter([cur_term()[0], term()[0]], fn($v) => $v >= cur_term()[0]));
+    // เฉพาะปีการศึกษาปัจจุบัน: เปิดดูปีถัดไปล่วงหน้าต้องไม่ลงทะเบียน (นักเรียนยังไม่เลื่อนชั้น จะได้รายวิชาผิดรุ่น)
+    $years = [cur_term()[0]];
     act_merge_dups();
     act_recode();
     act_sync_courses();
+    // นักเรียนที่เลื่อนชั้นแล้วแต่ยังไม่ได้เปลี่ยนปีการศึกษาปัจจุบัน: ชั้นใหม่เป็นของปีหน้า ไม่ลงทะเบียนในปีนี้
+    $up = [];
+    foreach (md_rows('promote', null, (string) cur_term()[0]) as $r) {
+        $d = json_decode((string) $r['value'], true) ?: [];
+        if (($d['type'] ?? '') === 'promote') {
+            $up[(int) $r['r1']] = (int) ($d['to'] ?? 0);
+        }
+    }
     // นักเรียนที่ศึกษาอยู่ แยกตามระดับชั้น
     $byClass = [];
     $byRoom = [];
     foreach (q('SELECT S.`id`, S.`class`, S.`room`, S.`number` FROM {student} S JOIN {user} U ON U.`id`=S.`id` WHERE U.`active`=1 AND S.`class`>0 AND S.`room`>0') as $s) {
+        if (isset($up[(int) $s['id']]) && $up[(int) $s['id']] === (int) $s['room']) {
+            continue;
+        }
         $byClass[(int) $s['class']][] = $s;
         $byRoom[(int) $s['room']][] = $s;
     }

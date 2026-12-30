@@ -459,7 +459,7 @@ function mis_user_allowed(array $u, ?bool $personnel = null): bool
 
 /**
  * บัญชีนี้เข้าสู่ระบบทางช่อง (บทบาท) ที่เลือกได้หรือไม่
- * ผู้ดูแลระบบ = เข้าได้เฉพาะช่องผู้ดูแลระบบ/เว็บโรงเรียน (ช่องอื่นต้องมีหน้าที่นั้นจริง เช่น สอนอยู่ เป็นผู้บริหาร)
+ * ผู้ดูแลระบบ = เข้าได้เฉพาะช่องผู้ดูแลระบบ/เว็บโรงเรียน (ช่องอื่นต้องมีหน้าที่นั้นจริง เช่น สอนอยู่ เป็นผู้บริหาร หรือตำแหน่งได้รับสิทธิ์ช่องนั้น)
  */
 function login_role_ok(array $u, string $role): bool
 {
@@ -471,14 +471,14 @@ function login_role_ok(array $u, string $role): bool
     $admin = (int) $u['status'] === 1;
     $mods = user_modules($u);
     $exec = in_array($id, array_column(executives(), 0), true);
-    if (!$admin && pos_door($id, $role)) {
-        return true; // กำหนดไว้ที่เมนู "ตำแหน่ง"
+    if (pos_door($id, $role)) {
+        return true; // กำหนดไว้ที่เมนู "ตำแหน่ง" (ผู้ดูแลระบบสูงสุดที่มีตำแหน่งนั้นก็ใช้ได้)
     }
     switch ($role) {
         case 'admin':       // ผู้ดูแลระบบ และผู้ที่ได้รับสิทธิ์โมดูล (เช่น เจ้าหน้าที่การเงิน)
             return $mods !== [];
         case 'evaluator':   // งานวิชาการ
-            return !$admin && in_array('academic', $mods, true);
+            return in_array('academic', $admin ? pos_modules($id) : $mods, true); // ผู้ดูแลระบบสูงสุด: เฉพาะที่ได้จากตำแหน่ง
         case 'sara_header': // หัวหน้ากลุ่มสาระ
             foreach (md_rows('sara_head') as $r) {
                 $d = json_decode((string) $r['value'], true) ?: [];

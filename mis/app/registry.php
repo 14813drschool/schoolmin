@@ -599,7 +599,7 @@ function adm_student_Edit(bool $post)
         ['ชื่อผู้ปกครอง', inp('parent', $s['parent'] ?? ''), false], ['ผู้ปกครอง: มือถือ / บ้าน', inp('parent_phone', $s['parent_phone'] ?? '', 140).' '.inp('guardian_home', $in['guardian_home'] ?? '', 140), false],
         ['บิดา: มือถือ / บ้าน', inp('father_mobile', $in['father_mobile'] ?? '', 140).' '.inp('father_home', $in['father_home'] ?? '', 140), false],
         ['มารดา: มือถือ / บ้าน', inp('mother_mobile', $in['mother_mobile'] ?? '', 140).' '.inp('mother_home', $in['mother_home'] ?? '', 140), false],
-        ['รหัสผ่านเข้าระบบ', inp('password', '', 200, 'password', 'autocomplete="new-password" placeholder="'.($s ? 'เว้นว่างถ้าไม่เปลี่ยน' : 'ค่าเริ่มต้น = รหัสนักเรียน').'"'), false],
+        ['รหัสผ่านเข้าระบบ', pw_inp('password', 'placeholder="'.($s ? 'เว้นว่างถ้าไม่เปลี่ยน' : 'ค่าเริ่มต้น = รหัสนักเรียน').'"'), false],
     ];
     if ($s) {
         // ประวัติห้องเรียนปีการศึกษาที่ผ่านมา (แสดงใน ปพ.6 / รายชื่อนักเรียนประจำชั้นย้อนหลัง)
@@ -631,7 +631,10 @@ function adm_student_Save(bool $post)
     $status = in_array($_POST['status'] ?? '', STUDENT_STATUS, true) ? (string) $_POST['status'] : 'ศึกษาอยู่';
     $uid = save_user($id, ['username' => $code, 'name' => trim(($_POST['title'] ?? '').$first.' '.$last), 'sex' => in_array($_POST['sex'] ?? '', ['m', 'f'], true) ? $_POST['sex'] : null,
         'phone' => trim((string) ($_POST['phone'] ?? '')), 'birthday' => imp_date((string) ($_POST['birthday'] ?? '')) ?: null, 'status' => 0, 'active' => $status === 'ศึกษาอยู่' ? 1 : 0],
-        (string) ($_POST['password'] ?? '') !== '' ? (string) $_POST['password'] : ($id ? '' : $code));
+        $pw = (string) ($_POST['password'] ?? '') !== '' ? (string) $_POST['password'] : ($id ? '' : $code));
+    if ($pw !== '') {
+        pw_flash(trim(($_POST['title'] ?? '').$first.' '.$last), $code, $pw);
+    }
     $room = (int) ($_POST['room'] ?? 0);
     $cid = 0;
     foreach (rooms_by_class() as $c => $rs) {

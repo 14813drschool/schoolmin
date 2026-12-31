@@ -1449,6 +1449,9 @@ function adm_cust_Edit(bool $post)
             $id = $id !== '' ? $id : new_id();
             $d['created'] ??= date('Y-m-d H:i:s');
             cust_put($id, $d);
+            if ((string) ($_POST['password'] ?? '') !== '') {
+                pw_flash((string) $d['name'], (string) $d['email'], (string) $_POST['password']);
+            }
             admin_done('cust');
         }
         $c = $d + $c;
@@ -1458,7 +1461,7 @@ function adm_cust_Edit(bool $post)
         ['ที่อยู่', txt('address', $v('address'), 520), false], ['เลขประจำตัวผู้เสียภาษี / บัตรประชาชน', inp('taxid', $v('taxid'), 200), false],
         ['อีเมล (ใช้เข้าระบบ)', inp('email', $v('email'), 300, 'email'), true], ['เบอร์โทรศัพท์ (ใช้เข้าระบบได้)', inp('phone', $v('phone'), 200), true],
         ['บริการที่สนใจ / หมายเหตุ', txt('interest', $v('interest'), 520), false], ['สถานะ', sel('status', CUST_STATUS, $v('status') ?: 'active'), false],
-        ['รหัสผ่านใหม่', inp('password', '', 200, 'password', 'autocomplete="new-password" placeholder="'.($id !== '' ? 'เว้นว่างถ้าไม่เปลี่ยน' : 'อย่างน้อย 8 ตัวอักษร').'"'), $id === '']];
+        ['รหัสผ่านใหม่', pw_inp('password', 'placeholder="'.($id !== '' ? 'เว้นว่างถ้าไม่เปลี่ยน' : 'อย่างน้อย 8 ตัวอักษร').'"'), $id === '']];
     $billLink = $id !== '' ? '<p style="width:983px;margin:8px auto;text-align:left"><a href="'.h(a_url('bill', '&c='.rawurlencode($id))).'">ดูยอดที่ต้องชำระของผู้สมัครนี้ »</a></p>' : '';
     return [$id !== '' ? 'แก้ไขผู้สมัคร' : 'เพิ่มผู้สมัคร', ($err !== '' ? msg_box($err, false) : '').admin_form($id !== '' ? 'แก้ไขข้อมูลผู้สมัคร' : 'เพิ่มผู้สมัคร', a_url('cust', '&func=Edit&id='.rawurlencode($id)), $rows, a_url('cust')).$billLink];
 }

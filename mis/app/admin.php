@@ -357,6 +357,61 @@ function inp(string $name, $value, int $w = 250, string $type = 'text', string $
     return '<input name="'.$name.'" type="'.$type.'" value="'.h($value).'" class="general radius grayborder borderleftthick_gray" style="width:'.$w.'px;height:20px" '.$extra.'/>';
 }
 
+/* ---------------------------------------------------------------- รหัสผ่านที่แอดมินตั้ง/รีเซ็ต: แสดงตัวอักษรเสมอ เว้นช่องไฟทุกตัว (แบบ Google Admin)
+ * เว้นด้วย letter-spacing ไม่ได้ใส่ช่องว่างจริง — คัดลอกแล้วได้รหัสที่ถูกต้อง */
+
+const PW_CSS = '<style>.pwshow{font-family:Consolas,Menlo,"DejaVu Sans Mono","Courier New",monospace!important;font-size:16px!important;letter-spacing:.5em}.pwshow::placeholder{font-family:Tahoma,sans-serif;font-size:12px;letter-spacing:normal}</style>';
+
+/** ช่องตั้งรหัสผ่านในหน้าแอดมิน (แสดงรหัสที่พิมพ์เสมอ) */
+function pw_inp(string $name, string $extra = '', int $w = 320): string
+{
+    return PW_CSS.'<input name="'.$name.'" type="text" value="" class="general radius grayborder borderleftthick_gray pwshow" style="width:'.$w.'px;height:26px" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" '.$extra.'/>';
+}
+
+/** เก็บรหัสที่เพิ่งตั้งไว้แสดงครั้งเดียวในหน้าถัดไป: เข้ารหัสในฐานข้อมูล กุญแจอยู่ในคุกกี้ของผู้ตั้งเท่านั้น หมดอายุใน 2 นาที */
+function pw_flash(string $name, string $username, string $pw, string $err = ''): void
+{
+    $key = random_bytes(32);
+    $iv = random_bytes(12);
+    $tag = '';
+    $c = openssl_encrypt((string) json_encode([$name, $username, $pw, $err], JSON_UNESCAPED_UNICODE), 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+    md_set('pw_flash', (int) me()['id'], '', '', json_encode(['exp' => time() + 120, 'd' => base64_encode($iv.$tag.$c)]));
+    $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    setcookie('mis_pwf', bin2hex($key), ['expires' => time() + 120, 'path' => '/mis/', 'secure' => $https, 'httponly' => true, 'samesite' => 'Strict']);
+}
+
+/** กล่องแสดงรหัสที่เพิ่งตั้ง (อ่านแล้วลบทันที) */
+function pw_flash_box(): string
+{
+    $k = (string) ($_COOKIE['mis_pwf'] ?? '');
+    if (!preg_match('/^[0-9a-f]{64}$/', $k)) {
+        return '';
+    }
+    $id = (int) me()['id'];
+    $r = json_decode((string) md_get('pw_flash', $id), true) ?: [];
+    md_set('pw_flash', $id, '', '', null);
+    setcookie('mis_pwf', '', ['expires' => 1, 'path' => '/mis/']);
+    $b = (string) base64_decode((string) ($r['d'] ?? ''));
+    if ((int) ($r['exp'] ?? 0) < time() || strlen($b) < 29) {
+        return '';
+    }
+    $d = json_decode((string) openssl_decrypt(substr($b, 28), 'aes-256-gcm', (string) hex2bin($k), OPENSSL_RAW_DATA, substr($b, 0, 12), substr($b, 12, 16)), true);
+    if (!is_array($d)) {
+        return '';
+    }
+    [$name, $user, $pw, $err] = $d + ['', '', '', ''];
+    if ($err !== '') {
+        return msg_box(h($err), false);
+    }
+    return PW_CSS.'<div id="pwbox" style="width:983px;box-sizing:border-box;margin:0 auto 12px;padding:14px 18px;text-align:left;border:1px solid #9CD3F2;border-left:5px solid #2E86C1;border-radius:4px;background:#F2FAFF">'
+        .'<b style="font-size:15px;color:#1B4F72">ตั้งรหัสผ่านเรียบร้อยแล้ว</b>'
+        .'<table cellspacing="0" cellpadding="4" style="margin-top:6px;font-size:14px"><tr><td style="width:90px">ชื่อ</td><td>'.h($name).'</td></tr><tr><td>ชื่อผู้ใช้</td><td><b>'.h($user).'</b></td></tr>'
+        .'<tr><td>รหัสผ่าน</td><td><span id="pwval" class="pwshow" style="display:inline-block;font-size:22px!important;font-weight:bold;background:#fff;border:1px solid #ccc;border-radius:4px;padding:5px 4px 5px 14px;user-select:all;white-space:pre-wrap;word-break:break-all">'.h($pw).'</span> '
+        .'<button type="button" id="pwcopy" class="general radius" style="height:30px;padding:0 12px;cursor:pointer;vertical-align:top;margin-top:4px">คัดลอก</button></td></tr></table>'
+        .'<div class="gray_12" style="margin-top:4px">จดหรือคัดลอกไว้ตอนนี้ รหัสจะแสดงครั้งเดียว เปิดหน้าอื่นแล้วดูย้อนหลังไม่ได้ · ช่องว่างระหว่างตัวอักษรมีไว้ให้อ่านง่าย ไม่ต้องพิมพ์</div></div>'
+        .'<script>document.getElementById("pwcopy").onclick=function(){var b=this,v=document.getElementById("pwval"),ok=function(){b.textContent="คัดลอกแล้ว ✓"},old=function(){var r=document.createRange();r.selectNodeContents(v);var s=getSelection();s.removeAllRanges();s.addRange(r);if(document.execCommand("copy"))ok()};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v.textContent).then(ok,old);else old()};</script>';
+}
+
 function txt(string $name, $value, int $w = 600): string
 {
     return '<textarea name="'.$name.'" class="general radius grayborder" style="width:'.$w.'px;height:90px">'.h($value).'</textarea>';
@@ -443,7 +498,7 @@ function run_admin(string $option, string $func): void
         // หน้าย่อยที่ไม่มีปุ่มกลับ: เพิ่มปุ่มย้อนกลับไปหน้ารายการหลัก
         $html = add_back_bar($html, a_url($option), (string) $buttons);
     }
-    render_admin($label, admin_head($mname, $sec, $label, $sub ?: $label, $buttons).saved_msg().$html.'</div>', $mk);
+    render_admin($label, admin_head($mname, $sec, $label, $sub ?: $label, $buttons).saved_msg().pw_flash_box().$html.'</div>', $mk);
 }
 
 function render_admin(string $title, string $content, string $module): void
@@ -981,7 +1036,7 @@ function adm_personnel_Edit(bool $post)
         ['ประเภทบัญชี', sel('status', ['0' => 'บุคลากร', '1' => 'ผู้ดูแลระบบ'], $p['status'] ?? 0), false],
         ['สิทธิ์การใช้งาน', $pc, false],
         ['สถานะ', sel('active', ['1' => 'ปฏิบัติงานปกติ', '0' => 'พ้นสภาพ/ลาออก'], $p['active'] ?? 1), false],
-        ['รหัสผ่าน', inp('password', '', 200, 'password', 'autocomplete="new-password" placeholder="'.($p ? 'เว้นว่างถ้าไม่เปลี่ยน' : 'อย่างน้อย 6 ตัวอักษร').'"'), !$p],
+        ['รหัสผ่าน', pw_inp('password', 'placeholder="'.($p ? 'เว้นว่างถ้าไม่เปลี่ยน (อย่างน้อย 6 ตัวอักษร)' : 'อย่างน้อย 6 ตัวอักษร').'"'), !$p],
         ['ลายเซ็น', person_sign_field($id), false],
     ];
     return [$p ? 'แก้ไขข้อมูลบุคลากร' : 'เพิ่มบุคลากร', (!empty($_GET['signerr']) ? msg_box('บันทึกข้อมูลแล้ว แต่ไม่ได้บันทึกลายเซ็น: ไฟล์ลายเซ็นต้องเป็นรูป PNG/JPG/GIF ไม่เกิน 2 MB', false) : '').admin_form($p ? 'แก้ไขข้อมูลบุคลากร' : 'เพิ่มบุคลากร', a_url('personnel', '&func=Save&id='.$id), $rows, a_url('personnel'))];
@@ -1003,6 +1058,9 @@ function adm_personnel_Save(bool $post)
     }
     $uid = save_user($id, ['username' => $username, 'name' => trim(($_POST['title'] ?? '').$first.' '.trim((string) ($_POST['last'] ?? ''))), 'sex' => in_array($_POST['sex'] ?? '', ['m', 'f'], true) ? $_POST['sex'] : null,
         'phone' => trim((string) ($_POST['phone'] ?? '')), 'active' => (int) ($_POST['active'] ?? 1), 'status' => $status, 'permission' => $perm ? ','.implode(',', $perm).',' : ''], strlen($pw) >= 6 ? $pw : '');
+    if ($pw !== '') {
+        pw_flash(trim(($_POST['title'] ?? '').$first.' '.trim((string) ($_POST['last'] ?? ''))), $username, $pw, strlen($pw) >= 6 ? '' : 'บันทึกข้อมูลแล้ว แต่รหัสผ่านไม่ได้เปลี่ยน: ต้องมีอย่างน้อย 6 ตัวอักษร');
+    }
     $room = (int) ($_POST['room'] ?? 0);
     $cid = 0;
     foreach (rooms_by_class() as $c => $rs) {
@@ -1512,9 +1570,10 @@ function adm_users(bool $post)
 {
     if (isset($_GET['reset'])) {
         $id = (int) $_GET['reset'];
-        $u = q1('SELECT `username` FROM {user} WHERE `id`=?', [$id]);
-        if ($u && $id !== (int) me()['id']) {
+        $u = q1('SELECT `username`, `name` FROM {user} WHERE `id`=?', [$id]);
+        if ($u && (string) $u['username'] !== '' && $id !== (int) me()['id']) {
             save_user($id, [], (string) $u['username']);
+            pw_flash((string) $u['name'], (string) $u['username'], (string) $u['username']);
         }
         admin_done('users');
     }
@@ -1544,11 +1603,12 @@ function adm_password(bool $post)
         $pw = (string) ($_POST['pw1'] ?? '');
         if (strlen($pw) >= 6 && $pw === (string) ($_POST['pw2'] ?? '')) {
             save_user((int) me()['id'], [], $pw);
+            pw_flash((string) me()['name'], (string) (q1('SELECT `username` FROM {user} WHERE `id`=?', [(int) me()['id']])['username'] ?? ''), $pw);
             admin_done('password');
         }
         return msg_box('รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษรและตรงกันทั้งสองช่อง', false).adm_password(false);
     }
-    return admin_form('เปลี่ยนรหัสผ่าน', a_url('password'), [['รหัสผ่านใหม่', inp('pw1', '', 200, 'password', 'autocomplete="new-password"'), true], ['ยืนยันรหัสผ่านใหม่', inp('pw2', '', 200, 'password', 'autocomplete="new-password"'), true]], 'index.php');
+    return admin_form('เปลี่ยนรหัสผ่าน', a_url('password'), [['รหัสผ่านใหม่', pw_inp('pw1'), true], ['ยืนยันรหัสผ่านใหม่', pw_inp('pw2'), true]], 'index.php');
 }
 
 /** หน้าแรกของครู: ข่าวประกาศ และทางกลับหน้าผู้ดูแลระบบ */

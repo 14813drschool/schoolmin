@@ -408,7 +408,7 @@ function pw_flash_box(): string
         .'<table cellspacing="0" cellpadding="4" style="margin-top:6px;font-size:14px"><tr><td style="width:90px">ชื่อ</td><td>'.h($name).'</td></tr><tr><td>ชื่อผู้ใช้</td><td><b>'.h($user).'</b></td></tr>'
         .'<tr><td>รหัสผ่าน</td><td><span id="pwval" class="pwshow" style="display:inline-block;font-size:22px!important;font-weight:bold;background:#fff;border:1px solid #ccc;border-radius:4px;padding:5px 4px 5px 14px;user-select:all;white-space:pre-wrap;word-break:break-all">'.h($pw).'</span> '
         .'<button type="button" id="pwcopy" class="general radius" style="height:30px;padding:0 12px;cursor:pointer;vertical-align:top;margin-top:4px">คัดลอก</button></td></tr></table>'
-        .'<div class="gray_12" style="margin-top:4px">จดหรือคัดลอกไว้ตอนนี้ รหัสจะแสดงครั้งเดียว เปิดหน้าอื่นแล้วดูย้อนหลังไม่ได้ · ช่องว่างระหว่างตัวอักษรมีไว้ให้อ่านง่าย ไม่ต้องพิมพ์</div></div>'
+        .'<div class="gray_12" style="margin-top:4px">จดหรือคัดลอกไว้ตอนนี้ รหัสจะแสดงครั้งเดียว เปิดหน้าอื่นแล้วดูย้อนหลังไม่ได้</div></div>'
         .'<script>document.getElementById("pwcopy").onclick=function(){var b=this,v=document.getElementById("pwval"),ok=function(){b.textContent="คัดลอกแล้ว ✓"},old=function(){var r=document.createRange();r.selectNodeContents(v);var s=getSelection();s.removeAllRanges();s.addRange(r);if(document.execCommand("copy"))ok()};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v.textContent).then(ok,old);else old()};</script>';
 }
 

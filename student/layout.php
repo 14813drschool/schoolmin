@@ -194,7 +194,7 @@ function st_card(string $title, string $icon, string $body): string
 
 function st_doc(string $title, string $body): string
 {
-    return '<!DOCTYPE html><html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><script src="/mis/scripts/viewport.js"></script><title>'.h($title).'</title>'
+    return '<!DOCTYPE html><html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><script src="/mis/scripts/viewport.js?v=2"></script><title>'.h($title).'</title>'
         .'<link rel="shortcut icon" href="/mis/images/favicon.ico"><link rel="stylesheet" href="/mis/root/css/font-awesome.css">'.st_css().'</head><body>'.st_loader().$body.st_js().'</body></html>';
 }
 

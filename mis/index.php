@@ -18,7 +18,7 @@ mis_headers();
 <meta charset="UTF-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1"> 
 <meta name="viewport" content="width=device-width, initial-scale=1.0"> 
-<script type="text/javascript" src="scripts/viewport.js" data-phone="1000"></script>
+<script type="text/javascript" src="scripts/viewport.js?v=2" data-phone="1000"></script>
 <title>ระบบสารสนเทศเพื่อการบริหารจัดการโรงเรียน</title>
 <link rel="shortcut icon" href="images/favicon.ico" />
 <link rel="stylesheet" type="text/css" href="css/main.css"/>
